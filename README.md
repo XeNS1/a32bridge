@@ -2,11 +2,20 @@
 
 # a32bridge
 
-Dynamic ARM32-to-ARM64 translation for Android.
+**Run legacy 32-bit Android apps on ARM64 using the original APK.**
 
 [![Apache 2.0 license](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-I'm building a32bridge to run apps with older 32-bit native libraries on 64-bit Android. The bridge loads ARM32 code into guest memory and translates instructions to ARM64 as they run. It implements the Linux behavior those programs expect from system calls and routes JNI, graphics, and audio calls through Android adapters.
+I started a32bridge to keep older Android games playable on devices that dropped 32-bit app support.
+
+---
+
+### What works today
+
+- **Minecraft: Story Mode.** I finished Episode 1 and got Episode 2 to start in a test run.
+- **Minecraft Pocket Edition 0.14.0.** I created a world and reopened it from the menu in the same test session.
+
+Compatibility is app-specific. This repository contains the core source code. The [developer guide](DEVELOPMENT.md#building) covers the full build requirements and a standalone diagnostic you can build from this checkout.
 
 ---
 
@@ -22,7 +31,7 @@ graph TB
     JIT --> API["JNI, Android graphics and audio"]
 ```
 
-Compatibility depends on the app profiles and ABI calls implemented so far. I keep the core sources here. Building the full runtime requires a separate workspace with the adapters, dependencies, and build tools.
+The JIT translates ARM32 instructions into ARM64. The runtime implements the guest's Linux system calls and routes JNI, graphics, and audio through Android adapters.
 
 ---
 
