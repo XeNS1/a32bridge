@@ -12,8 +12,7 @@ I started a32bridge to keep older Android games playable on devices that dropped
 
 ### What works today
 
-- **Minecraft: Story Mode.** I finished Episode 1 and got Episode 2 to start in a test run.
-- **Minecraft Pocket Edition 0.14.0.** I created a world and reopened it from the menu in the same test session.
+In device tests, I've run ARM32 games on 64-bit Android with graphics, audio, and touch controls working in gameplay. I tested loading saved progress as well as creating and reopening a world in the same session.
 
 Compatibility is app-specific. This repository contains the core source code. The [developer guide](DEVELOPMENT.md#building) covers the full build requirements and a standalone diagnostic you can build from this checkout.
 
