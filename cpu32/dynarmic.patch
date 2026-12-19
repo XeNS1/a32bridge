@@ -1,0 +1,2090 @@
+--- a/src/dynarmic/frontend/A32/decoder/thumb32.inc
++++ b/src/dynarmic/frontend/A32/decoder/thumb32.inc
+@@ -21,6 +21,18 @@
+ INST(thumb32_LDRD_imm_2,     "LDRD (imm)",               "11101001U1W1nnnnttttssssiiiiiiii")
+ INST(thumb32_STL,            "STL",                      "111010001100nnnntttt111110101111") // v8
+ INST(thumb32_LDA,            "LDA",                      "111010001101nnnntttt111110101111") // v8
++INST(thumb32_LDAB,           "LDAB",                     "111010001101nnnntttt111110001111") // v8
++INST(thumb32_LDAH,           "LDAH",                     "111010001101nnnntttt111110011111") // v8
++INST(thumb32_STLB,           "STLB",                     "111010001100nnnntttt111110001111") // v8
++INST(thumb32_STLH,           "STLH",                     "111010001100nnnntttt111110011111") // v8
++INST(thumb32_LDAEX,          "LDAEX",                    "111010001101nnnntttt111111101111") // v8
++INST(thumb32_LDAEXB,         "LDAEXB",                   "111010001101nnnntttt111111001111") // v8
++INST(thumb32_LDAEXH,         "LDAEXH",                   "111010001101nnnntttt111111011111") // v8
++INST(thumb32_LDAEXD,         "LDAEXD",                   "111010001101nnnnttttuuuu11111111") // v8
++INST(thumb32_STLEX,          "STLEX",                    "111010001100nnnntttt11111110dddd") // v8
++INST(thumb32_STLEXB,         "STLEXB",                   "111010001100nnnntttt11111100dddd") // v8
++INST(thumb32_STLEXH,         "STLEXH",                   "111010001100nnnntttt11111101dddd") // v8
++INST(thumb32_STLEXD,         "STLEXD",                   "111010001100nnnnttttuuuu1111dddd") // v8
+ INST(thumb32_STREXB,         "STREXB",                   "111010001100nnnntttt11110100dddd")
+ INST(thumb32_STREXH,         "STREXH",                   "111010001100nnnntttt11110101dddd")
+ INST(thumb32_STREXD,         "STREXD",                   "111010001100nnnnttttuuuu0111dddd")
+@@ -252,6 +264,10 @@
+ INST(thumb32_SEL,            "SEL",                      "111110101010nnnn1111dddd1000mmmm")
+ INST(thumb32_CLZ,            "CLZ",                      "111110101011nnnn1111dddd1000mmmm")
+ 
++// CRC32 instructions
++INST(thumb32_CRC32,         "CRC32",                    "111110101100nnnn1111dddd10zzmmmm") // v8
++INST(thumb32_CRC32C,        "CRC32C",                   "111110101101nnnn1111dddd10zzmmmm") // v8
++
+ // Multiply, Multiply Accumulate, and Absolute Difference
+ INST(thumb32_MUL,            "MUL",                      "111110110000nnnn1111dddd0000mmmm")
+ INST(thumb32_MLA,            "MLA",                      "111110110000nnnnaaaadddd0000mmmm")
+--- a/src/dynarmic/frontend/A32/translate/impl/a32_translate_impl.h
++++ b/src/dynarmic/frontend/A32/translate/impl/a32_translate_impl.h
+@@ -494,8 +494,23 @@
+     bool thumb32_STMIA(bool W, Reg n, Imm<15> reg_list);
+     bool thumb32_STMDB(bool W, Reg n, Imm<15> reg_list);
+ 
++    bool thumb32_CRC32(Reg n, Reg d, Imm<2> sz, Reg m);
++    bool thumb32_CRC32C(Reg n, Reg d, Imm<2> sz, Reg m);
++
+     // thumb32 load/store dual, load/store exclusive, table branch instructions
+     bool thumb32_LDA(Reg n, Reg t);
++    bool thumb32_LDAB(Reg n, Reg t);
++    bool thumb32_LDAH(Reg n, Reg t);
++    bool thumb32_STLB(Reg n, Reg t);
++    bool thumb32_STLH(Reg n, Reg t);
++    bool thumb32_LDAEX(Reg n, Reg t);
++    bool thumb32_LDAEXB(Reg n, Reg t);
++    bool thumb32_LDAEXH(Reg n, Reg t);
++    bool thumb32_LDAEXD(Reg n, Reg t, Reg t2);
++    bool thumb32_STLEX(Reg n, Reg t, Reg d);
++    bool thumb32_STLEXB(Reg n, Reg t, Reg d);
++    bool thumb32_STLEXH(Reg n, Reg t, Reg d);
++    bool thumb32_STLEXD(Reg n, Reg t, Reg t2, Reg d);
+     bool thumb32_LDRD_imm_1(bool U, Reg n, Reg t, Reg t2, Imm<8> imm8);
+     bool thumb32_LDRD_imm_2(bool U, bool W, Reg n, Reg t, Reg t2, Imm<8> imm8);
+     bool thumb32_LDRD_lit_1(bool U, Reg t, Reg t2, Imm<8> imm8);
+--- a/src/dynarmic/frontend/A32/translate/impl/a32_crc32.cpp
++++ b/src/dynarmic/frontend/A32/translate/impl/a32_crc32.cpp
+@@ -92,4 +92,12 @@
+     return CRC32Variant(*this, cond, sz, n, d, m, CRCType::Castagnoli);
+ }
+ 
++bool TranslatorVisitor::thumb32_CRC32(Reg n, Reg d, Imm<2> sz, Reg m) {
++    return CRC32Variant(*this, Cond::AL, sz, n, d, m, CRCType::ISO);
++}
++
++bool TranslatorVisitor::thumb32_CRC32C(Reg n, Reg d, Imm<2> sz, Reg m) {
++    return CRC32Variant(*this, Cond::AL, sz, n, d, m, CRCType::Castagnoli);
++}
++
+ }  // namespace Dynarmic::A32
+--- a/src/dynarmic/frontend/A32/translate/impl/thumb32_load_store_dual.cpp
++++ b/src/dynarmic/frontend/A32/translate/impl/thumb32_load_store_dual.cpp
+@@ -136,6 +136,81 @@
+     return true;
+ }
+ 
++namespace {
++template<unsigned Width, bool Exclusive>
++bool LoadOrdered(TranslatorVisitor& v, Reg n, Reg t) {
++    if (t == Reg::PC || n == Reg::PC) return v.UnpredictableInstruction();
++    const auto address = v.ir.GetRegister(n);
++    if constexpr (Width == 8) {
++        const auto value = Exclusive ? v.ir.ExclusiveReadMemory8(address, IR::AccType::ORDERED)
++                                     : v.ir.ReadMemory8(address, IR::AccType::ORDERED);
++        v.ir.SetRegister(t, v.ir.ZeroExtendToWord(value));
++    } else if constexpr (Width == 16) {
++        const auto value = Exclusive ? v.ir.ExclusiveReadMemory16(address, IR::AccType::ORDERED)
++                                     : v.ir.ReadMemory16(address, IR::AccType::ORDERED);
++        v.ir.SetRegister(t, v.ir.ZeroExtendToWord(value));
++    } else {
++        v.ir.SetRegister(t, v.ir.ExclusiveReadMemory32(address, IR::AccType::ORDERED));
++    }
++    return true;
++}
++
++template<unsigned Width>
++bool StoreExclusiveOrdered(TranslatorVisitor& v, Reg n, Reg t, Reg d) {
++    if (d == Reg::PC || t == Reg::PC || n == Reg::PC || d == n || d == t)
++        return v.UnpredictableInstruction();
++    const auto address = v.ir.GetRegister(n);
++    const auto value = v.ir.GetRegister(t);
++    if constexpr (Width == 8) {
++        v.ir.SetRegister(d, v.ir.ExclusiveWriteMemory8(address, v.ir.LeastSignificantByte(value), IR::AccType::ORDERED));
++    } else if constexpr (Width == 16) {
++        v.ir.SetRegister(d, v.ir.ExclusiveWriteMemory16(address, v.ir.LeastSignificantHalf(value), IR::AccType::ORDERED));
++    } else {
++        v.ir.SetRegister(d, v.ir.ExclusiveWriteMemory32(address, value, IR::AccType::ORDERED));
++    }
++    return true;
++}
++}
++
++bool TranslatorVisitor::thumb32_LDAB(Reg n, Reg t) { return LoadOrdered<8, false>(*this, n, t); }
++bool TranslatorVisitor::thumb32_LDAH(Reg n, Reg t) { return LoadOrdered<16, false>(*this, n, t); }
++bool TranslatorVisitor::thumb32_LDAEX(Reg n, Reg t) { return LoadOrdered<32, true>(*this, n, t); }
++bool TranslatorVisitor::thumb32_LDAEXB(Reg n, Reg t) { return LoadOrdered<8, true>(*this, n, t); }
++bool TranslatorVisitor::thumb32_LDAEXH(Reg n, Reg t) { return LoadOrdered<16, true>(*this, n, t); }
++
++bool TranslatorVisitor::thumb32_STLB(Reg n, Reg t) {
++    if (t == Reg::PC || n == Reg::PC) return UnpredictableInstruction();
++    ir.WriteMemory8(ir.GetRegister(n), ir.LeastSignificantByte(ir.GetRegister(t)), IR::AccType::ORDERED);
++    return true;
++}
++
++bool TranslatorVisitor::thumb32_STLH(Reg n, Reg t) {
++    if (t == Reg::PC || n == Reg::PC) return UnpredictableInstruction();
++    ir.WriteMemory16(ir.GetRegister(n), ir.LeastSignificantHalf(ir.GetRegister(t)), IR::AccType::ORDERED);
++    return true;
++}
++
++bool TranslatorVisitor::thumb32_LDAEXD(Reg n, Reg t, Reg t2) {
++    if (t == Reg::PC || t2 == Reg::PC || t == t2 || n == Reg::PC) return UnpredictableInstruction();
++    const auto [lo, hi] = ir.ExclusiveReadMemory64(ir.GetRegister(n), IR::AccType::ORDERED);
++    ir.SetRegister(t, lo);
++    ir.SetRegister(t2, hi);
++    return true;
++}
++
++bool TranslatorVisitor::thumb32_STLEX(Reg n, Reg t, Reg d) { return StoreExclusiveOrdered<32>(*this, n, t, d); }
++bool TranslatorVisitor::thumb32_STLEXB(Reg n, Reg t, Reg d) { return StoreExclusiveOrdered<8>(*this, n, t, d); }
++bool TranslatorVisitor::thumb32_STLEXH(Reg n, Reg t, Reg d) { return StoreExclusiveOrdered<16>(*this, n, t, d); }
++
++bool TranslatorVisitor::thumb32_STLEXD(Reg n, Reg t, Reg t2, Reg d) {
++    if (d == Reg::PC || t == Reg::PC || t2 == Reg::PC || n == Reg::PC || d == n || d == t || d == t2)
++        return UnpredictableInstruction();
++    const auto passed = ir.ExclusiveWriteMemory64(
++        ir.GetRegister(n), ir.GetRegister(t), ir.GetRegister(t2), IR::AccType::ORDERED);
++    ir.SetRegister(d, passed);
++    return true;
++}
++
+ bool TranslatorVisitor::thumb32_LDRD_imm_1(bool U, Reg n, Reg t, Reg t2, Imm<8> imm8) {
+     return LoadDualImmediate(*this, false, U, true, n, t, t2, imm8);
+ }
+--- a/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
++++ b/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
+@@ -128,6 +128,12 @@
+     UNREACHABLE();
+ }
+ 
++void CheckCallbackMemoryAbort(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
++    oaknut::Label resume;
++    ctx.conf.emit_check_memory_abort(code, ctx, inst, resume);
++    code.l(resume);
++}
++
+ template<size_t bitsize>
+ void CallbackOnlyEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+@@ -139,6 +145,7 @@
+         code.DMB(oaknut::BarrierOp::ISH);
+     }
+ 
++    CheckCallbackMemoryAbort(code, ctx, inst);
+     if constexpr (bitsize == 128) {
+         code.MOV(Q8.B16(), Q0.B16());
+         ctx.reg_alloc.DefineAsRegister(inst, Q8);
+@@ -160,6 +167,7 @@
+         code.DMB(oaknut::BarrierOp::ISH);
+     }
+ 
++    CheckCallbackMemoryAbort(code, ctx, inst);
+     if constexpr (bitsize == 128) {
+         code.MOV(Q8.B16(), Q0.B16());
+         ctx.reg_alloc.DefineAsRegister(inst, Q8);
+@@ -181,6 +189,7 @@
+     if (ordered) {
+         code.DMB(oaknut::BarrierOp::ISH);
+     }
++    CheckCallbackMemoryAbort(code, ctx, inst);
+ }
+ 
+ template<size_t bitsize>
+@@ -203,6 +212,7 @@
+         code.DMB(oaknut::BarrierOp::ISH);
+     }
+     code.l(end);
++    CheckCallbackMemoryAbort(code, ctx, inst);
+     ctx.reg_alloc.DefineAsRegister(inst, X0);
+ }
+ 
+@@ -213,14 +223,15 @@
+ // This function may use Xscratch0 as a scratch register
+ // Trashes NZCV
+ template<size_t bitsize>
+-void EmitDetectMisalignedVAddr(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xaddr, const SharedLabel& fallback) {
++void EmitDetectMisalignedVAddr(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xaddr, const SharedLabel& fallback, bool ordered) {
+     static_assert(bitsize == 8 || bitsize == 16 || bitsize == 32 || bitsize == 64 || bitsize == 128);
+ 
+     if (bitsize == 8 || (ctx.conf.detect_misaligned_access_via_page_table & bitsize) == 0) {
+         return;
+     }
+ 
+-    if (!ctx.conf.only_detect_misalignment_via_page_table_on_page_boundary) {
++    // Ordered accesses use LDAR/STLR, which require natural alignment.
++    if (ordered || !ctx.conf.only_detect_misalignment_via_page_table_on_page_boundary) {
+         const u64 align_mask = []() -> u64 {
+             switch (bitsize) {
+             case 16:
+@@ -251,11 +262,11 @@
+ // Address to read/write = [ret0 + ret1], ret0 is always Xscratch0 and ret1 is either Xaddr or Xscratch1
+ // Trashes NZCV
+ template<size_t bitsize>
+-std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xaddr, const SharedLabel& fallback) {
++std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xaddr, const SharedLabel& fallback, bool ordered) {
+     const size_t valid_page_index_bits = ctx.conf.page_table_address_space_bits - page_bits;
+     const size_t unused_top_bits = 64 - ctx.conf.page_table_address_space_bits;
+ 
+-    EmitDetectMisalignedVAddr<bitsize>(code, ctx, Xaddr, fallback);
++    EmitDetectMisalignedVAddr<bitsize>(code, ctx, Xaddr, fallback, ordered);
+ 
+     if (ctx.conf.silently_mirror_page_table || unused_top_bits == 0) {
+         code.UBFX(Xscratch0, Xaddr, page_bits, valid_page_index_bits);
+@@ -420,7 +431,7 @@
+ 
+     SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
+ 
+-    const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
++    const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback, ordered);
+     EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
+ 
+     ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end] {
+@@ -460,7 +471,7 @@
+ 
+     SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
+ 
+-    const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
++    const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback, ordered);
+     EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
+ 
+     ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end] {
+--- a/src/dynarmic/backend/arm64/emit_arm64_a32.cpp
++++ b/src/dynarmic/backend/arm64/emit_arm64_a32.cpp
+@@ -82,6 +82,11 @@
+ }
+ 
+ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::LinkBlockFast terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
++
++    // A fast edge skips the dispatcher even if this block consumed the last tick.
++    if (ctx.conf.enable_cycle_counting) {
++        return EmitA32Terminal(code, ctx, IR::Term::LinkBlock{terminal.next}, initial_location, is_single_step);
++    }
+     EmitSetUpperLocationDescriptor(code, ctx, terminal.next, initial_location);
+ 
+     if (ctx.conf.HasOptimization(OptimizationFlag::BlockLinking) && !is_single_step) {
+@@ -170,8 +175,8 @@
+ 
+     const A32::LocationDescriptor current_location{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
+ 
+-    code.LDAR(Xscratch0, Xhalt);
+-    code.TST(Xscratch0, static_cast<u32>(HaltReason::MemoryAbort));
++    code.LDAR(Wscratch0, Xhalt);
++    code.TST(Wscratch0, static_cast<u32>(HaltReason::MemoryAbort));
+     code.B(EQ, end);
+     EmitSetUpperLocationDescriptor(code, ctx, current_location, ctx.block.Location());
+     code.MOV(Wscratch0, current_location.PC());
+--- a/src/dynarmic/backend/arm64/address_space.h
++++ b/src/dynarmic/backend/arm64/address_space.h
+@@ -4,6 +4,12 @@
+  */
+ 
+ #pragma once
++
++#if defined(__linux__) && defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
++#    include "code_cache_permissions.h"
++#    include "code_cache_slots.h"
++#    include <memory>
++#endif
+ 
+ #include <map>
+ #include <optional>
+@@ -41,7 +47,7 @@
+ 
+     void InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDescriptor>& descriptors);
+ 
+-    void ClearCache();
++    virtual void ClearCache();
+ 
+     void DumpDisassembly() const;
+ 
+@@ -50,28 +56,37 @@
+     virtual void RegisterNewBasicBlock(const IR::Block& block, const EmittedBlockInfo& block_info) = 0;
+ 
+     void ProtectCodeMemory() {
+-#if defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT) || defined(__APPLE__) || defined(__OpenBSD__)
++#if defined(__linux__) && defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
++        permissions.publish(code.offset());
++#elif defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT) || defined(__APPLE__) || defined(__OpenBSD__)
+         mem.protect();
+ #endif
+     }
+ 
+     void UnprotectCodeMemory() {
+-#if defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT) || defined(__APPLE__) || defined(__OpenBSD__)
++#if defined(__linux__) && defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
++        permissions.beginAppend(code.offset());
++#elif defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT) || defined(__APPLE__) || defined(__OpenBSD__)
+         mem.unprotect();
+ #endif
+     }
+ 
+     size_t GetRemainingSize();
+-    EmittedBlockInfo Emit(IR::Block ir_block);
++    CodePtr Emit(IR::Block ir_block);
+     void Link(EmittedBlockInfo& block);
+     void LinkBlockLinks(const CodePtr entry_point, const CodePtr target_ptr, const std::vector<BlockRelocation>& block_relocations_list);
+-    void RelinkForDescriptor(IR::LocationDescriptor target_descriptor, CodePtr target_ptr);
++    void RelinkForDescriptor(IR::LocationDescriptor target_descriptor, CodePtr target_ptr, bool emitting = false);
+ 
+     FakeCall FastmemCallback(u64 host_pc);
+ 
+     const size_t code_cache_size;
+     oaknut::CodeBlock mem;
+     oaknut::CodeGenerator code;
++#if defined(__linux__) && defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
++    a32bridge::CodeCachePermissions permissions{mem.ptr(), code_cache_size};
++    a32bridge::CodeCacheSlots slots;
++    std::unique_ptr<u32[]> staging;
++#endif
+ 
+     // A IR::LocationDescriptor will have one current CodePtr.
+     // However, there can be multiple other CodePtrs which are older, previously invalidated blocks.
+--- a/src/dynarmic/backend/arm64/a32_address_space.h
++++ b/src/dynarmic/backend/arm64/a32_address_space.h
+@@ -5,8 +5,12 @@
+ 
+ #pragma once
+ 
++#include <exception>
++#include <utility>
++
+ #include "dynarmic/backend/arm64/address_space.h"
+-#include "dynarmic/backend/block_range_information.h"
++#include "translated_pages.h"
++#include <boost/icl/interval_set.hpp>
+ #include "dynarmic/interface/A32/config.h"
+ 
+ namespace Dynarmic::Backend::Arm64 {
+@@ -19,17 +23,23 @@
+ 
+     IR::Block GenerateIR(IR::LocationDescriptor) const override;
+ 
++    void ClearCache() override;
+     void InvalidateCacheRanges(const boost::icl::interval_set<u32>& ranges);
+ 
+ protected:
+     friend class A32Core;
++    std::exception_ptr dispatch_failure;
++    void CheckDispatchFailure() {
++        if (dispatch_failure)
++            std::rethrow_exception(std::exchange(dispatch_failure, {}));
++    }
+ 
+     void EmitPrelude();
+     EmitConfig GetEmitConfig() override;
+     void RegisterNewBasicBlock(const IR::Block& block, const EmittedBlockInfo& block_info) override;
+ 
+     const A32::UserConfig conf;
+-    BlockRangeInformation<u32> block_ranges;
++    a32bridge::TranslatedPages<IR::LocationDescriptor, CodePtr> block_ranges;
+ };
+ 
+ }  // namespace Dynarmic::Backend::Arm64
+--- a/src/dynarmic/backend/arm64/a32_address_space.cpp
++++ b/src/dynarmic/backend/arm64/a32_address_space.cpp
+@@ -181,8 +181,61 @@
+     return ir_block;
+ }
+ 
++void A32AddressSpace::ClearCache() {
++    AddressSpace::ClearCache();
++    block_ranges.clear();
++}
++
+ void A32AddressSpace::InvalidateCacheRanges(const boost::icl::interval_set<u32>& ranges) {
+-    InvalidateBasicBlocks(block_ranges.InvalidateRanges(ranges));
++    decltype(block_ranges)::Changes changes;
++    const auto read = [this](u32 base) { return conf.callbacks->ReadRestorableCodePage(base); };
++    for (const auto& range : ranges)
++        block_ranges.invalidate(boost::icl::first(range), boost::icl::last(range), read, changes);
++    if (changes.disconnect.empty() && changes.restore.empty() && changes.retire.empty())
++        return;
++
++    // Retained blocks stay in the relocation index. Even while unreachable,
++    // their outgoing branches must follow changes to any of their targets.
++#if defined(__linux__) && defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
++    if (changes.disconnect.size() + changes.restore.size() > 8) {
++        permissions.beginAppend(prelude_info.end_of_prelude);
++    } else
++#endif
++    {
++        UnprotectCodeMemory();
++    }
++    for (const auto& [descriptor, ptr] : changes.disconnect) {
++        const auto it = block_entries.find(descriptor);
++        if (it != block_entries.end() && it->second == ptr) {
++            RelinkForDescriptor(descriptor, nullptr);
++            block_entries.erase(it);
++        }
++    }
++    for (const auto& [descriptor, ptr] : changes.retire) {
++        const auto info = block_infos.find(ptr);
++        if (info == block_infos.end())
++            continue;
++        for (const auto& edge : info->second.block_relocations) {
++            const auto references = block_references.find(edge.first);
++            if (references != block_references.end()) {
++                references.value().erase(ptr);
++                if (references->second.empty())
++                    block_references.erase(references);
++            }
++        }
++        reverse_block_entries.erase(ptr);
++#if defined(__linux__) && defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
++        if (!conf.fastmem_pointer)
++            slots.release(ptr - reinterpret_cast<CodePtr>(mem.ptr()), info->second.size,
++                          prelude_info.end_of_prelude, code.offset());
++#endif
++        block_infos.erase(info);
++    }
++    for (const auto& [descriptor, ptr] : changes.restore) {
++        ASSERT(block_entries.insert({descriptor, ptr}).second);
++        RelinkForDescriptor(descriptor, ptr);
++    }
++    ProtectCodeMemory();
+ }
+ 
+ void A32AddressSpace::EmitPrelude() {
+@@ -323,7 +376,13 @@
+         code.BR(X0);
+ 
+         const auto fn = [](A32AddressSpace& self, A32JitState& context) -> CodePtr {
+-            return self.GetOrEmit(context.GetLocationDescriptor());
++            // Keep C++ exceptions on the C++ side of the generated dispatcher.
++            try {
++                return self.GetOrEmit(context.GetLocationDescriptor());
++            } catch (...) {
++                self.dispatch_failure = std::current_exception();
++                return static_cast<CodePtr>(self.prelude_info.return_from_run_code);
++            }
+         };
+ 
+         code.align(8);
+@@ -360,10 +419,13 @@
+     code.l(l_return_to_dispatcher);
+     code.dx(mcl::bit_cast<u64>(prelude_info.return_to_dispatcher));
+ 
++    mem.invalidate(mem.ptr(), code.offset());
++#if defined(__linux__) && defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
++    code.set_offset(permissions.sealDispatcher(code.offset()));
++#else
++    ProtectCodeMemory();
++#endif
+     prelude_info.end_of_prelude = code.offset();
+-
+-    mem.invalidate_all();
+-    ProtectCodeMemory();
+ }
+ 
+ EmitConfig A32AddressSpace::GetEmitConfig() {
+@@ -414,11 +476,11 @@
+     };
+ }
+ 
+-void A32AddressSpace::RegisterNewBasicBlock(const IR::Block& block, const EmittedBlockInfo&) {
++void A32AddressSpace::RegisterNewBasicBlock(const IR::Block& block, const EmittedBlockInfo& info) {
+     const A32::LocationDescriptor descriptor{block.Location()};
+     const A32::LocationDescriptor end_location{block.EndLocation()};
+-    const auto range = boost::icl::discrete_interval<u32>::closed(descriptor.PC(), end_location.PC() - 1);
+-    block_ranges.AddRange(range, descriptor);
++    block_ranges.add(descriptor.PC(), end_location.PC() - 1, descriptor, info.entry_point,
++                     [this](u32 base) { return conf.callbacks->ReadRestorableCodePage(base); });
+ }
+ 
+ }  // namespace Dynarmic::Backend::Arm64
+--- a/src/dynarmic/backend/x64/a32_emit_x64.cpp
++++ b/src/dynarmic/backend/x64/a32_emit_x64.cpp
+@@ -172,21 +172,40 @@
+     const A32::LocationDescriptor descriptor{block.Location()};
+     const A32::LocationDescriptor end_location{block.EndLocation()};
+ 
+-    const auto range = boost::icl::discrete_interval<u32>::closed(descriptor.PC(), end_location.PC() - 1);
+-    block_ranges.AddRange(range, descriptor);
+-
+-    return RegisterBlock(descriptor, entrypoint, size);
++    const auto entry = RegisterBlock(descriptor, entrypoint, size);
++    block_ranges.add(descriptor.PC(), end_location.PC() - 1, descriptor, entry,
++                     [this](u32 base) { return conf.callbacks->ReadRestorableCodePage(base); });
++    return entry;
+ }
+ 
+ void A32EmitX64::ClearCache() {
+     EmitX64::ClearCache();
+-    block_ranges.ClearCache();
++    block_ranges.clear();
+     ClearFastDispatchTable();
+     fastmem_patch_info.clear();
+ }
+ 
+ void A32EmitX64::InvalidateCacheRanges(const boost::icl::interval_set<u32>& ranges) {
+-    InvalidateBasicBlocks(block_ranges.InvalidateRanges(ranges));
++    decltype(block_ranges)::Changes changes;
++    const auto read = [this](u32 base) { return conf.callbacks->ReadRestorableCodePage(base); };
++    for (const auto& range : ranges)
++        block_ranges.invalidate(boost::icl::first(range), boost::icl::last(range), read, changes);
++    if (changes.disconnect.empty() && changes.restore.empty())
++        return;
++
++    code.EnableWriting();
++    SCOPE_EXIT { code.DisableWriting(); };
++    for (const auto& [descriptor, block] : changes.disconnect) {
++        const auto it = block_descriptors.find(descriptor);
++        if (it != block_descriptors.end() && it->second.entrypoint == block.entrypoint) {
++            Unpatch(descriptor);
++            block_descriptors.erase(it);
++        }
++    }
++    for (const auto& [descriptor, block] : changes.restore) {
++        ASSERT(block_descriptors.insert({descriptor, block}).second);
++        Patch(descriptor, block.entrypoint);
++    }
+ }
+ 
+ void A32EmitX64::EmitCondPrelude(const A32EmitContext& ctx) {
+@@ -1189,6 +1208,11 @@
+ }
+ 
+ void A32EmitX64::EmitTerminalImpl(IR::Term::LinkBlockFast terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
++
++    // A fast edge skips the dispatcher even if this block consumed the last tick.
++    if (conf.enable_cycle_counting) {
++        return EmitTerminalImpl(IR::Term::LinkBlock{terminal.next}, initial_location, is_single_step);
++    }
+     EmitSetUpperLocationDescriptor(terminal.next, initial_location);
+ 
+     if (!conf.HasOptimization(OptimizationFlag::BlockLinking) || is_single_step) {
+--- a/src/dynarmic/frontend/A32/translate/translate_callbacks.h
++++ b/src/dynarmic/frontend/A32/translate/translate_callbacks.h
+@@ -18,6 +18,9 @@
+     // Memory must be interpreted as little endian.
+     virtual std::optional<std::uint32_t> MemoryReadCode(VAddr vaddr) = 0;
+ 
++    // Maximum number of instructions to decode in one block. Zero means unlimited.
++    virtual std::uint32_t MaxBlockInstructions() const { return 0; }
++
+     // This function is called before the instruction at pc is read.
+     // IR code can be emitted by the callee prior to instruction handling.
+     // By returning false the callee precludes the translation of the instruction;
+--- a/src/dynarmic/frontend/A32/translate/translate_arm.cpp
++++ b/src/dynarmic/frontend/A32/translate/translate_arm.cpp
+@@ -25,8 +25,15 @@
+     IR::Block block{descriptor};
+     TranslatorVisitor visitor{block, descriptor, options};
+ 
++    const u32 limit = tcb->MaxBlockInstructions();
++    u32 decoded = 0;
+     bool should_continue = true;
+     do {
++        if (limit && decoded++ >= limit) {
++            visitor.ir.SetTerm(IR::Term::LinkBlock{visitor.ir.current_location});
++            should_continue = false;
++            break;
++        }
+         const u32 arm_pc = visitor.ir.current_location.PC();
+         u64 ticks_for_instruction = 1;
+ 
+--- a/src/dynarmic/frontend/A32/translate/translate_thumb.cpp
++++ b/src/dynarmic/frontend/A32/translate/translate_thumb.cpp
+@@ -106,8 +106,15 @@
+     IR::Block block{descriptor};
+     TranslatorVisitor visitor{block, descriptor, options};
+ 
++    const u32 limit = tcb->MaxBlockInstructions();
++    u32 decoded = 0;
+     bool should_continue = true;
+     do {
++        if (limit && decoded++ >= limit) {
++            visitor.ir.SetTerm(IR::Term::LinkBlock{visitor.ir.current_location});
++            should_continue = false;
++            break;
++        }
+         const u32 arm_pc = visitor.ir.current_location.PC();
+         u64 ticks_for_instruction = 1;
+ 
+--- a/externals/oaknut/include/oaknut/code_block.hpp
++++ b/externals/oaknut/include/oaknut/code_block.hpp
+@@ -7,6 +7,10 @@
+ #include <cstddef>
+ #include <cstdint>
+ #include <new>
++#if defined(__linux__) && defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
++#    include <cerrno>
++#    include <system_error>
++#endif
+ 
+ #if defined(_WIN32)
+ #    define NOMINMAX
+@@ -38,6 +42,10 @@
+ #    endif
+ #elif defined(__NetBSD__)
+         m_memory = (std::uint32_t*)mmap(nullptr, size, PROT_MPROTECT(PROT_READ | PROT_WRITE | PROT_EXEC), MAP_ANON | MAP_PRIVATE, -1, 0);
++#elif defined(__linux__) && defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
++        m_memory = (std::uint32_t*)mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
++        if (m_memory == MAP_FAILED)
++            throw std::bad_alloc{};
+ #elif defined(__OpenBSD__)
+         m_memory = (std::uint32_t*)mmap(nullptr, size, PROT_READ | PROT_EXEC, MAP_ANON | MAP_PRIVATE, -1, 0);
+ #else
+@@ -74,6 +82,9 @@
+     {
+ #if defined(__APPLE__) && !TARGET_OS_IPHONE
+         pthread_jit_write_protect_np(1);
++#elif defined(__linux__) && defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
++        if (mprotect(m_memory, m_size, PROT_READ | PROT_EXEC) != 0)
++            throw std::system_error(errno, std::generic_category(), "publish oaknut code");
+ #elif defined(__APPLE__) || defined(__NetBSD__) || defined(__OpenBSD__)
+         mprotect(m_memory, m_size, PROT_READ | PROT_EXEC);
+ #endif
+@@ -83,6 +94,9 @@
+     {
+ #if defined(__APPLE__) && !TARGET_OS_IPHONE
+         pthread_jit_write_protect_np(0);
++#elif defined(__linux__) && defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
++        if (mprotect(m_memory, m_size, PROT_READ | PROT_WRITE) != 0)
++            throw std::system_error(errno, std::generic_category(), "edit oaknut code");
+ #elif defined(__APPLE__) || defined(__NetBSD__) || defined(__OpenBSD__)
+         mprotect(m_memory, m_size, PROT_READ | PROT_WRITE);
+ #endif
+@@ -92,6 +106,9 @@
+     {
+ #if defined(__APPLE__)
+         sys_icache_invalidate(mem, size);
++#elif defined(__linux__)
++        auto* begin = reinterpret_cast<char*>(mem);
++        __builtin___clear_cache(begin, begin + size);
+ #elif defined(_WIN32)
+         FlushInstructionCache(GetCurrentProcess(), mem, size);
+ #else
+--- a/src/dynarmic/backend/arm64/address_space.cpp
++++ b/src/dynarmic/backend/arm64/address_space.cpp
+@@ -4,6 +4,7 @@
+  */
+ 
+ #include <cstdio>
++#include <cstring>
+ 
+ #include <mcl/bit_cast.hpp>
+ 
+@@ -27,6 +28,7 @@
+         , fastmem_manager(exception_handler) {
+     ASSERT_MSG(code_cache_size <= 128 * 1024 * 1024, "code_cache_size > 128 MiB not currently supported");
+ 
++    code.set_limit(code_cache_size);
+     exception_handler.Register(mem, code_cache_size);
+     exception_handler.SetFastmemCallback([this](u64 host_pc) {
+         return FastmemCallback(host_pc);
+@@ -66,8 +68,7 @@
+     }
+ 
+     IR::Block ir_block = GenerateIR(descriptor);
+-    const EmittedBlockInfo block_info = Emit(std::move(ir_block));
+-    return block_info.entry_point;
++    return Emit(std::move(ir_block));
+ }
+ 
+ void AddressSpace::InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDescriptor>& descriptors) {
+@@ -94,6 +95,9 @@
+     reverse_block_entries.clear();
+     block_infos.clear();
+     block_references.clear();
++#if defined(__linux__) && defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
++    slots.clear();
++#endif
+     code.set_offset(prelude_info.end_of_prelude);
+ }
+ 
+@@ -107,28 +111,65 @@
+     return code_cache_size - static_cast<size_t>(code.offset());
+ }
+ 
+-EmittedBlockInfo AddressSpace::Emit(IR::Block block) {
++CodePtr AddressSpace::Emit(IR::Block block) {
+     if (GetRemainingSize() < 1024 * 1024) {
+         ClearCache();
+     }
+ 
+-    UnprotectCodeMemory();
+-
+-    EmittedBlockInfo block_info = EmitArm64(code, std::move(block), GetEmitConfig(), fastmem_manager);
++    const auto config = GetEmitConfig();
++    EmittedBlockInfo block_info;
++#if defined(__linux__) && defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
++    // Before Link(), A32 emits local branches and offset-based relocations.
++    // Fastmem records host PCs at emission time and must always emit in place.
++    bool staged = !slots.empty() && !config.fastmem_pointer;
++    if (staged) {
++        constexpr size_t limit = 1024 * 1024;
++        if (!staging)
++            staging.reset(new u32[limit / sizeof(u32)]);
++        oaknut::CodeGenerator temporary{staging.get(), staging.get()};
++        temporary.set_limit(limit);
++        block_info = EmitArm64(temporary, std::move(block), config, fastmem_manager);
++        if (const auto slot = slots.take(block_info.size)) {
++            block_info.entry_point = reinterpret_cast<CodePtr>(mem.ptr()) + *slot;
++        } else {
++            UnprotectCodeMemory();
++            block_info.entry_point = code.xptr<CodePtr>();
++            code.set_offset(code.offset() + block_info.size);
++        }
++    } else
++#endif
++    {
++        UnprotectCodeMemory();
++        block_info = EmitArm64(code, std::move(block), config, fastmem_manager);
++    }
+ 
+     ASSERT(block_entries.insert({block.Location(), block_info.entry_point}).second);
+-    ASSERT(reverse_block_entries.insert({block_info.entry_point, block.Location()}).second);
+-    ASSERT(block_infos.insert({block_info.entry_point, block_info}).second);
+-
+-    Link(block_info);
+-    RelinkForDescriptor(block.Location(), block_info.entry_point);
+-
+-    mem.invalidate(reinterpret_cast<u32*>(block_info.entry_point), block_info.size);
++    if (config.fastmem_pointer)
++        ASSERT(reverse_block_entries.insert({block_info.entry_point, block.Location()}).second);
++
++    const auto finish = [&] {
++#if defined(__linux__) && defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
++        if (staged)
++            std::memcpy(block_info.entry_point, staging.get(), block_info.size);
++#endif
++        Link(block_info);
++        mem.invalidate(reinterpret_cast<u32*>(block_info.entry_point), block_info.size);
++        RelinkForDescriptor(block.Location(), block_info.entry_point, true);
++    };
++#if defined(__linux__) && defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
++    permissions.linkBlock(block_info.entry_point, block_info.size, finish);
++#else
++    finish();
++#endif
+     ProtectCodeMemory();
+ 
+     RegisterNewBasicBlock(block, block_info);
+-
+-    return block_info;
++    const auto ptr = block_info.entry_point;
++    // Prelude targets are immutable after the first link. Only the branch
++    // relocation table is needed during subsequent activation changes.
++    std::vector<Relocation>{}.swap(block_info.relocations);
++    ASSERT(block_infos.emplace(ptr, std::move(block_info)).second);
++    return ptr;
+ }
+ 
+ void AddressSpace::Link(EmittedBlockInfo& block_info) {
+@@ -265,7 +306,7 @@
+         }
+     }
+ 
+-    for (auto [target_descriptor, list] : block_info.block_relocations) {
++    for (const auto& [target_descriptor, list] : block_info.block_relocations) {
+         block_references[target_descriptor].insert(block_info.entry_point);
+         LinkBlockLinks(block_info.entry_point, Get(target_descriptor), list);
+     }
+@@ -300,16 +341,27 @@
+     }
+ }
+ 
+-void AddressSpace::RelinkForDescriptor(IR::LocationDescriptor target_descriptor, CodePtr target_ptr) {
+-    for (auto code_ptr : block_references[target_descriptor]) {
++void AddressSpace::RelinkForDescriptor(IR::LocationDescriptor target_descriptor, CodePtr target_ptr, bool emitting) {
++    const auto found = block_references.find(target_descriptor);
++    if (found == block_references.end())
++        return;
++    for (auto code_ptr : found->second) {
++        if (emitting && code_ptr == target_ptr)  // Link() already resolved this self-reference.
++            continue;
+         if (auto block_iter = block_infos.find(code_ptr); block_iter != block_infos.end()) {
+             const EmittedBlockInfo& block_info = block_iter->second;
+ 
+             if (auto relocation_iter = block_info.block_relocations.find(target_descriptor); relocation_iter != block_info.block_relocations.end()) {
+-                LinkBlockLinks(block_info.entry_point, target_ptr, relocation_iter->second);
++                const auto relink = [&] {
++                    LinkBlockLinks(block_info.entry_point, target_ptr, relocation_iter->second);
++                    mem.invalidate(reinterpret_cast<u32*>(block_info.entry_point), block_info.size);
++                };
++#if defined(__linux__) && defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
++                permissions.relink(block_info.entry_point, block_info.size, relink);
++#else
++                relink();
++#endif
+             }
+-
+-            mem.invalidate(reinterpret_cast<u32*>(block_info.entry_point), block_info.size);
+         }
+     }
+ }
+--- a/src/dynarmic/backend/arm64/a32_core.h
++++ b/src/dynarmic/backend/arm64/a32_core.h
+@@ -17,13 +17,17 @@
+     HaltReason Run(A32AddressSpace& process, A32JitState& thread_ctx, volatile u32* halt_reason) {
+         const auto location_descriptor = thread_ctx.GetLocationDescriptor();
+         const auto entry_point = process.GetOrEmit(location_descriptor);
+-        return process.prelude_info.run_code(entry_point, &thread_ctx, halt_reason);
++        const auto result = process.prelude_info.run_code(entry_point, &thread_ctx, halt_reason);
++        process.CheckDispatchFailure();
++        return result;
+     }
+ 
+     HaltReason Step(A32AddressSpace& process, A32JitState& thread_ctx, volatile u32* halt_reason) {
+         const auto location_descriptor = A32::LocationDescriptor{thread_ctx.GetLocationDescriptor()}.SetSingleStepping(true);
+         const auto entry_point = process.GetOrEmit(location_descriptor);
+-        return process.prelude_info.step_code(entry_point, &thread_ctx, halt_reason);
++        const auto result = process.prelude_info.step_code(entry_point, &thread_ctx, halt_reason);
++        process.CheckDispatchFailure();
++        return result;
+     }
+ };
+ 
+--- a/src/dynarmic/interface/A32/config.h
++++ b/src/dynarmic/interface/A32/config.h
+@@ -65,6 +65,11 @@
+     // Memory must be interpreted as little endian.
+     std::optional<std::uint32_t> MemoryReadCode(VAddr vaddr) override { return MemoryRead32(vaddr); }
+ 
++    // Borrow an aligned 4 KiB RX page during a translation or cache change.
++    // Return nullptr to opt out of page restoration. Only valid for a single
++    // executor with explicit invalidation and no folded guest data loads.
++    virtual const std::uint8_t* ReadRestorableCodePage(VAddr) const { return nullptr; }
++
+     // This function is called before the instruction at pc is read.
+     // IR code can be emitted by the callee prior to instruction handling.
+     // By returning true the callee precludes the translation of the instruction;
+--- a/src/dynarmic/backend/x64/a32_emit_x64.h
++++ b/src/dynarmic/backend/x64/a32_emit_x64.h
+@@ -12,7 +12,8 @@
+ 
+ #include <tsl/robin_map.h>
+ 
+-#include "dynarmic/backend/block_range_information.h"
++#include "translated_pages.h"
++#include <boost/icl/interval_set.hpp>
+ #include "dynarmic/backend/x64/a32_jitstate.h"
+ #include "dynarmic/backend/x64/emit_x64.h"
+ #include "dynarmic/frontend/A32/a32_location_descriptor.h"
+@@ -57,7 +58,7 @@
+ protected:
+     const A32::UserConfig conf;
+     A32::Jit* jit_interface;
+-    BlockRangeInformation<u32> block_ranges;
++    a32bridge::TranslatedPages<IR::LocationDescriptor, BlockDescriptor> block_ranges;
+ 
+     void EmitCondPrelude(const A32EmitContext& ctx);
+ 
+--- a/externals/oaknut/include/oaknut/oaknut.hpp
++++ b/externals/oaknut/include/oaknut/oaknut.hpp
+@@ -7,6 +7,7 @@
+ #include <cstddef>
+ #include <cstdint>
+ #include <optional>
++#include <stdexcept>
+ #include <tuple>
+ #include <type_traits>
+ #include <variant>
+@@ -203,6 +204,11 @@
+ 
+ struct PointerCodeGeneratorPolicy {
+ public:
++    void set_limit(std::size_t bytes)
++    {
++        m_end = m_wmem + bytes / sizeof(std::uint32_t);
++    }
++
+     std::ptrdiff_t offset() const
+     {
+         return (m_ptr - m_wmem) * sizeof(std::uint32_t);
+@@ -246,8 +252,15 @@
+         : m_ptr(wmem), m_wmem(wmem), m_xmem(xmem)
+     {}
+ 
++    [[noreturn, gnu::cold, gnu::noinline]] static void overflow()
++    {
++        throw std::length_error("code generation buffer exhausted");
++    }
++
+     void append(std::uint32_t instruction)
+     {
++        if (m_end && m_ptr >= m_end) [[unlikely]]
++            overflow();
+         *m_ptr++ = instruction;
+     }
+ 
+@@ -261,6 +274,7 @@
+     std::uint32_t* m_ptr;
+     std::uint32_t* const m_wmem;
+     std::uint32_t* const m_xmem;
++    std::uint32_t* m_end = nullptr;
+ };
+ 
+ struct VectorCodeGeneratorPolicy {
+--- a/src/dynarmic/frontend/A32/translate/impl/load_store.cpp
++++ b/src/dynarmic/frontend/A32/translate/impl/load_store.cpp
+@@ -3,6 +3,8 @@
+  * SPDX-License-Identifier: 0BSD
+  */
+ 
++#include <optional>
++
+ #include <mcl/bit/bit_count.hpp>
+ #include <mcl/bit/bit_field.hpp>
+ 
+@@ -50,19 +52,17 @@
+     return UndefinedInstruction();
+ }
+ 
+-static IR::U32 GetAddress(A32::IREmitter& ir, bool P, bool U, bool W, Reg n, IR::U32 offset) {
+-    const bool index = P;
+-    const bool add = U;
+-    const bool wback = !P || W;
+-
+-    const IR::U32 offset_addr = add ? ir.Add(ir.GetRegister(n), offset) : ir.Sub(ir.GetRegister(n), offset);
+-    const IR::U32 address = index ? offset_addr : ir.GetRegister(n);
+-
+-    if (wback) {
+-        ir.SetRegister(n, offset_addr);
+-    }
+-
+-    return address;
++// Writeback must be emitted after the memory operation. A data abort
++// exits generated code before the next IR instruction.
++struct TransferAddress {
++    IR::U32 address;
++    IR::U32 writeback;
++};
++
++static TransferAddress GetAddress(A32::IREmitter& ir, bool P, bool U, Reg n, IR::U32 offset) {
++    const auto base = ir.GetRegister(n);
++    const IR::U32 next = U ? ir.Add(base, offset) : ir.Sub(base, offset);
++    return {P ? next : base, next};
+ }
+ 
+ // LDR <Rt>, [PC, #+/-<imm>]
+@@ -104,8 +104,11 @@
+ 
+     const u32 imm32 = imm12.ZeroExtend();
+     const auto offset = ir.Imm32(imm32);
+-    const auto address = GetAddress(ir, P, U, W, n, offset);
++    const auto [address, writeback] = GetAddress(ir, P, U, n, offset);
+     const auto data = ir.ReadMemory32(address, IR::AccType::NORMAL);
++    if (!P || W) {
++        ir.SetRegister(n, writeback);
++    }
+ 
+     if (t == Reg::PC) {
+         ir.LoadWritePC(data);
+@@ -140,8 +143,11 @@
+     }
+ 
+     const auto offset = EmitImmShift(ir.GetRegister(m), shift, imm5, ir.GetCFlag()).result;
+-    const auto address = GetAddress(ir, P, U, W, n, offset);
++    const auto [address, writeback] = GetAddress(ir, P, U, n, offset);
+     const auto data = ir.ReadMemory32(address, IR::AccType::NORMAL);
++    if (!P || W) {
++        ir.SetRegister(n, writeback);
++    }
+ 
+     if (t == Reg::PC) {
+         ir.LoadWritePC(data);
+@@ -195,8 +201,11 @@
+ 
+     const u32 imm32 = imm12.ZeroExtend();
+     const auto offset = ir.Imm32(imm32);
+-    const auto address = GetAddress(ir, P, U, W, n, offset);
++    const auto [address, writeback] = GetAddress(ir, P, U, n, offset);
+     const auto data = ir.ZeroExtendByteToWord(ir.ReadMemory8(address, IR::AccType::NORMAL));
++    if (!P || W) {
++        ir.SetRegister(n, writeback);
++    }
+ 
+     ir.SetRegister(t, data);
+     return true;
+@@ -219,8 +228,11 @@
+     }
+ 
+     const auto offset = EmitImmShift(ir.GetRegister(m), shift, imm5, ir.GetCFlag()).result;
+-    const auto address = GetAddress(ir, P, U, W, n, offset);
++    const auto [address, writeback] = GetAddress(ir, P, U, n, offset);
+     const auto data = ir.ZeroExtendByteToWord(ir.ReadMemory8(address, IR::AccType::NORMAL));
++    if (!P || W) {
++        ir.SetRegister(n, writeback);
++    }
+ 
+     ir.SetRegister(t, data);
+     return true;
+@@ -291,10 +303,13 @@
+     const u32 imm32 = concatenate(imm8a, imm8b).ZeroExtend();
+ 
+     const auto offset = ir.Imm32(imm32);
+-    const auto address = GetAddress(ir, P, U, W, n, offset);
++    const auto [address, writeback] = GetAddress(ir, P, U, n, offset);
+ 
+     // NOTE: If alignment is exactly off by 4, each word is an atomic access.
+     const IR::U64 data = ir.ReadMemory64(address, IR::AccType::ATOMIC);
++    if (!P || W) {
++        ir.SetRegister(n, writeback);
++    }
+ 
+     if (ir.current_location.EFlag()) {
+         ir.SetRegister(t, ir.MostSignificantWord(data).result);
+@@ -331,10 +346,13 @@
+ 
+     const Reg t2 = t + 1;
+     const auto offset = ir.GetRegister(m);
+-    const auto address = GetAddress(ir, P, U, W, n, offset);
++    const auto [address, writeback] = GetAddress(ir, P, U, n, offset);
+ 
+     // NOTE: If alignment is exactly off by 4, each word is an atomic access.
+     const IR::U64 data = ir.ReadMemory64(address, IR::AccType::ATOMIC);
++    if (!P || W) {
++        ir.SetRegister(n, writeback);
++    }
+ 
+     if (ir.current_location.EFlag()) {
+         ir.SetRegister(t, ir.MostSignificantWord(data).result);
+@@ -393,8 +411,11 @@
+ 
+     const u32 imm32 = concatenate(imm8a, imm8b).ZeroExtend();
+     const auto offset = ir.Imm32(imm32);
+-    const auto address = GetAddress(ir, P, U, W, n, offset);
++    const auto [address, writeback] = GetAddress(ir, P, U, n, offset);
+     const auto data = ir.ZeroExtendHalfToWord(ir.ReadMemory16(address, IR::AccType::NORMAL));
++    if (!P || W) {
++        ir.SetRegister(n, writeback);
++    }
+ 
+     ir.SetRegister(t, data);
+     return true;
+@@ -417,8 +438,11 @@
+     }
+ 
+     const auto offset = ir.GetRegister(m);
+-    const auto address = GetAddress(ir, P, U, W, n, offset);
++    const auto [address, writeback] = GetAddress(ir, P, U, n, offset);
+     const auto data = ir.ZeroExtendHalfToWord(ir.ReadMemory16(address, IR::AccType::NORMAL));
++    if (!P || W) {
++        ir.SetRegister(n, writeback);
++    }
+ 
+     ir.SetRegister(t, data);
+     return true;
+@@ -467,8 +491,11 @@
+ 
+     const u32 imm32 = concatenate(imm8a, imm8b).ZeroExtend();
+     const auto offset = ir.Imm32(imm32);
+-    const auto address = GetAddress(ir, P, U, W, n, offset);
++    const auto [address, writeback] = GetAddress(ir, P, U, n, offset);
+     const auto data = ir.SignExtendByteToWord(ir.ReadMemory8(address, IR::AccType::NORMAL));
++    if (!P || W) {
++        ir.SetRegister(n, writeback);
++    }
+ 
+     ir.SetRegister(t, data);
+     return true;
+@@ -491,8 +518,11 @@
+     }
+ 
+     const auto offset = ir.GetRegister(m);
+-    const auto address = GetAddress(ir, P, U, W, n, offset);
++    const auto [address, writeback] = GetAddress(ir, P, U, n, offset);
+     const auto data = ir.SignExtendByteToWord(ir.ReadMemory8(address, IR::AccType::NORMAL));
++    if (!P || W) {
++        ir.SetRegister(n, writeback);
++    }
+ 
+     ir.SetRegister(t, data);
+     return true;
+@@ -540,8 +570,11 @@
+ 
+     const u32 imm32 = concatenate(imm8a, imm8b).ZeroExtend();
+     const auto offset = ir.Imm32(imm32);
+-    const auto address = GetAddress(ir, P, U, W, n, offset);
++    const auto [address, writeback] = GetAddress(ir, P, U, n, offset);
+     const auto data = ir.SignExtendHalfToWord(ir.ReadMemory16(address, IR::AccType::NORMAL));
++    if (!P || W) {
++        ir.SetRegister(n, writeback);
++    }
+ 
+     ir.SetRegister(t, data);
+     return true;
+@@ -564,8 +597,11 @@
+     }
+ 
+     const auto offset = ir.GetRegister(m);
+-    const auto address = GetAddress(ir, P, U, W, n, offset);
++    const auto [address, writeback] = GetAddress(ir, P, U, n, offset);
+     const auto data = ir.SignExtendHalfToWord(ir.ReadMemory16(address, IR::AccType::NORMAL));
++    if (!P || W) {
++        ir.SetRegister(n, writeback);
++    }
+ 
+     ir.SetRegister(t, data);
+     return true;
+@@ -583,8 +619,11 @@
+     }
+ 
+     const auto offset = ir.Imm32(imm12.ZeroExtend());
+-    const auto address = GetAddress(ir, P, U, W, n, offset);
++    const auto [address, writeback] = GetAddress(ir, P, U, n, offset);
+     ir.WriteMemory32(address, ir.GetRegister(t), IR::AccType::NORMAL);
++    if (!P || W) {
++        ir.SetRegister(n, writeback);
++    }
+     return true;
+ }
+ 
+@@ -604,8 +643,11 @@
+     }
+ 
+     const auto offset = EmitImmShift(ir.GetRegister(m), shift, imm5, ir.GetCFlag()).result;
+-    const auto address = GetAddress(ir, P, U, W, n, offset);
++    const auto [address, writeback] = GetAddress(ir, P, U, n, offset);
+     ir.WriteMemory32(address, ir.GetRegister(t), IR::AccType::NORMAL);
++    if (!P || W) {
++        ir.SetRegister(n, writeback);
++    }
+     return true;
+ }
+ 
+@@ -625,8 +667,11 @@
+     }
+ 
+     const auto offset = ir.Imm32(imm12.ZeroExtend());
+-    const auto address = GetAddress(ir, P, U, W, n, offset);
++    const auto [address, writeback] = GetAddress(ir, P, U, n, offset);
+     ir.WriteMemory8(address, ir.LeastSignificantByte(ir.GetRegister(t)), IR::AccType::NORMAL);
++    if (!P || W) {
++        ir.SetRegister(n, writeback);
++    }
+     return true;
+ }
+ 
+@@ -646,8 +691,11 @@
+     }
+ 
+     const auto offset = EmitImmShift(ir.GetRegister(m), shift, imm5, ir.GetCFlag()).result;
+-    const auto address = GetAddress(ir, P, U, W, n, offset);
++    const auto [address, writeback] = GetAddress(ir, P, U, n, offset);
+     ir.WriteMemory8(address, ir.LeastSignificantByte(ir.GetRegister(t)), IR::AccType::NORMAL);
++    if (!P || W) {
++        ir.SetRegister(n, writeback);
++    }
+     return true;
+ }
+ 
+@@ -677,7 +725,7 @@
+ 
+     const u32 imm32 = concatenate(imm8a, imm8b).ZeroExtend();
+     const auto offset = ir.Imm32(imm32);
+-    const auto address = GetAddress(ir, P, U, W, n, offset);
++    const auto [address, writeback] = GetAddress(ir, P, U, n, offset);
+     const auto value_a = ir.GetRegister(t);
+     const auto value_b = ir.GetRegister(t2);
+ 
+@@ -686,6 +734,9 @@
+ 
+     // NOTE: If alignment is exactly off by 4, each word is an atomic access.
+     ir.WriteMemory64(address, data, IR::AccType::ATOMIC);
++    if (!P || W) {
++        ir.SetRegister(n, writeback);
++    }
+     return true;
+ }
+ 
+@@ -714,7 +765,7 @@
+     }
+ 
+     const auto offset = ir.GetRegister(m);
+-    const auto address = GetAddress(ir, P, U, W, n, offset);
++    const auto [address, writeback] = GetAddress(ir, P, U, n, offset);
+     const auto value_a = ir.GetRegister(t);
+     const auto value_b = ir.GetRegister(t2);
+ 
+@@ -723,6 +774,9 @@
+ 
+     // NOTE: If alignment is exactly off by 4, each word is an atomic access.
+     ir.WriteMemory64(address, data, IR::AccType::ATOMIC);
++    if (!P || W) {
++        ir.SetRegister(n, writeback);
++    }
+     return true;
+ }
+ 
+@@ -743,9 +797,12 @@
+ 
+     const u32 imm32 = concatenate(imm8a, imm8b).ZeroExtend();
+     const auto offset = ir.Imm32(imm32);
+-    const auto address = GetAddress(ir, P, U, W, n, offset);
++    const auto [address, writeback] = GetAddress(ir, P, U, n, offset);
+ 
+     ir.WriteMemory16(address, ir.LeastSignificantHalf(ir.GetRegister(t)), IR::AccType::NORMAL);
++    if (!P || W) {
++        ir.SetRegister(n, writeback);
++    }
+     return true;
+ }
+ 
+@@ -765,25 +822,42 @@
+     }
+ 
+     const auto offset = ir.GetRegister(m);
+-    const auto address = GetAddress(ir, P, U, W, n, offset);
++    const auto [address, writeback] = GetAddress(ir, P, U, n, offset);
+ 
+     ir.WriteMemory16(address, ir.LeastSignificantHalf(ir.GetRegister(t)), IR::AccType::NORMAL);
++    if (!P || W) {
++        ir.SetRegister(n, writeback);
++    }
+     return true;
+ }
+ 
+ static bool LDMHelper(A32::IREmitter& ir, bool W, Reg n, RegList list, IR::U32 start_address, IR::U32 writeback_address) {
+     auto address = start_address;
++    std::optional<IR::U32> loaded_base;
+     for (size_t i = 0; i <= 14; i++) {
+         if (mcl::bit::get_bit(i, list)) {
+-            ir.SetRegister(static_cast<Reg>(i), ir.ReadMemory32(address, IR::AccType::ATOMIC));
++            const auto data = ir.ReadMemory32(address, IR::AccType::ATOMIC);
++            if (static_cast<Reg>(i) == n) {
++                loaded_base = data;
++            } else {
++                ir.SetRegister(static_cast<Reg>(i), data);
++            }
+             address = ir.Add(address, ir.Imm32(4));
+         }
+     }
+-    if (W && !mcl::bit::get_bit(RegNumber(n), list)) {
++    // Even when the base is in the register list, a later fault must
++    // leave it available for retry, including a fault on the PC load.
++    std::optional<IR::U32> pc;
++    if (mcl::bit::get_bit<15>(list)) {
++        pc = ir.ReadMemory32(address, IR::AccType::ATOMIC);
++    }
++    if (loaded_base) {
++        ir.SetRegister(n, *loaded_base);
++    } else if (W) {
+         ir.SetRegister(n, writeback_address);
+     }
+-    if (mcl::bit::get_bit<15>(list)) {
+-        ir.LoadWritePC(ir.ReadMemory32(address, IR::AccType::ATOMIC));
++    if (pc) {
++        ir.LoadWritePC(*pc);
+         if (n == Reg::R13)
+             ir.SetTerm(IR::Term::PopRSBHint{});
+         else
+@@ -881,11 +955,11 @@
+             address = ir.Add(address, ir.Imm32(4));
+         }
+     }
++    if (mcl::bit::get_bit<15>(list)) {
++        ir.WriteMemory32(address, ir.Imm32(ir.PC()), IR::AccType::ATOMIC);
++    }
+     if (W) {
+         ir.SetRegister(n, writeback_address);
+-    }
+-    if (mcl::bit::get_bit<15>(list)) {
+-        ir.WriteMemory32(address, ir.Imm32(ir.PC()), IR::AccType::ATOMIC);
+     }
+     return true;
+ }
+--- a/src/dynarmic/frontend/A32/translate/impl/thumb32_load_store_multiple.cpp
++++ b/src/dynarmic/frontend/A32/translate/impl/thumb32_load_store_multiple.cpp
+@@ -2,6 +2,8 @@
+  * Copyright (c) 2021 MerryMage
+  * SPDX-License-Identifier: 0BSD
+  */
++
++#include <optional>
+ 
+ #include <mcl/bit/bit_count.hpp>
+ 
+@@ -14,18 +16,32 @@
+ 
+ static bool LDMHelper(A32::IREmitter& ir, bool W, Reg n, u32 list, const IR::U32& start_address, const IR::U32& writeback_address) {
+     auto address = start_address;
++    std::optional<IR::U32> loaded_base;
+     for (size_t i = 0; i <= 14; i++) {
+         if (mcl::bit::get_bit(i, list)) {
+-            ir.SetRegister(static_cast<Reg>(i), ir.ReadMemory32(address, IR::AccType::ATOMIC));
++            const auto data = ir.ReadMemory32(address, IR::AccType::ATOMIC);
++            if (static_cast<Reg>(i) == n) {
++                loaded_base = data;
++            } else {
++                ir.SetRegister(static_cast<Reg>(i), data);
++            }
+             address = ir.Add(address, ir.Imm32(4));
+         }
+     }
+-    if (W && !mcl::bit::get_bit(RegNumber(n), list)) {
++    // Even when the base is in the register list, a later fault must
++    // leave it available for retry, including a fault on the PC load.
++    std::optional<IR::U32> pc;
++    if (mcl::bit::get_bit<15>(list)) {
++        pc = ir.ReadMemory32(address, IR::AccType::ATOMIC);
++    }
++    if (loaded_base) {
++        ir.SetRegister(n, *loaded_base);
++    } else if (W) {
+         ir.SetRegister(n, writeback_address);
+     }
+-    if (mcl::bit::get_bit<15>(list)) {
++    if (pc) {
+         ir.UpdateUpperLocationDescriptor();
+-        ir.LoadWritePC(ir.ReadMemory32(address, IR::AccType::ATOMIC));
++        ir.LoadWritePC(*pc);
+         if (n == Reg::R13) {
+             ir.SetTerm(IR::Term::PopRSBHint{});
+         } else {
+--- a/src/dynarmic/frontend/A32/translate/impl/thumb16.cpp
++++ b/src/dynarmic/frontend/A32/translate/impl/thumb16.cpp
+@@ -2,6 +2,8 @@
+  * Copyright (c) 2016 MerryMage
+  * SPDX-License-Identifier: 0BSD
+  */
++
++#include <optional>
+ 
+ #include <mcl/bit/bit_count.hpp>
+ 
+@@ -874,20 +876,20 @@
+         return UnpredictableInstruction();
+     }
+ 
+-    const bool write_back = !mcl::bit::get_bit(static_cast<size_t>(n), reg_list);
+     auto address = ir.GetRegister(n);
+-
++    std::optional<IR::U32> loaded_base;
+     for (size_t i = 0; i < 8; i++) {
+         if (mcl::bit::get_bit(i, reg_list)) {
+             const auto data = ir.ReadMemory32(address, IR::AccType::ATOMIC);
+-            ir.SetRegister(static_cast<Reg>(i), data);
++            if (static_cast<Reg>(i) == n) {
++                loaded_base = data;
++            } else {
++                ir.SetRegister(static_cast<Reg>(i), data);
++            }
+             address = ir.Add(address, ir.Imm32(4));
+         }
+     }
+-
+-    if (write_back) {
+-        ir.SetRegister(n, address);
+-    }
++    ir.SetRegister(n, loaded_base.value_or(address));
+     return true;
+ }
+ 
+--- a/src/dynarmic/frontend/A32/translate/impl/vfp.cpp
++++ b/src/dynarmic/frontend/A32/translate/impl/vfp.cpp
+@@ -1182,7 +1182,7 @@
+ 
+     const u32 imm32 = imm8.ZeroExtend() << 2;
+     auto address = ir.GetRegister(Reg::SP);
+-    ir.SetRegister(Reg::SP, ir.Add(address, ir.Imm32(imm32)));
++    const auto writeback = ir.Add(address, ir.Imm32(imm32));
+ 
+     for (size_t i = 0; i < regs; ++i) {
+         if (sz) {
+@@ -1201,6 +1201,7 @@
+         }
+     }
+ 
++    ir.SetRegister(Reg::SP, writeback);
+     return true;
+ }
+ 
+@@ -1223,7 +1224,7 @@
+ 
+     const u32 imm32 = imm8.ZeroExtend() << 2;
+     auto address = ir.Sub(ir.GetRegister(Reg::SP), ir.Imm32(imm32));
+-    ir.SetRegister(Reg::SP, address);
++    const auto writeback = address;
+ 
+     for (size_t i = 0; i < regs; ++i) {
+         if (sz) {
+@@ -1242,6 +1243,7 @@
+         }
+     }
+ 
++    ir.SetRegister(Reg::SP, writeback);
+     return true;
+ }
+ 
+@@ -1329,9 +1331,7 @@
+ 
+     const u32 imm32 = imm8.ZeroExtend() << 2;
+     auto address = u ? ir.GetRegister(n) : IR::U32(ir.Sub(ir.GetRegister(n), ir.Imm32(imm32)));
+-    if (w) {
+-        ir.SetRegister(n, u ? IR::U32(ir.Add(address, ir.Imm32(imm32))) : address);
+-    }
++    const auto start = address;
+     for (size_t i = 0; i < regs; i++) {
+         const auto value = ir.GetExtendedRegister(d + i);
+         auto word1 = ir.LeastSignificantWord(value);
+@@ -1347,6 +1347,9 @@
+         address = ir.Add(address, ir.Imm32(4));
+     }
+ 
++    if (w) {
++        ir.SetRegister(n, u ? IR::U32(ir.Add(start, ir.Imm32(imm32))) : start);
++    }
+     return true;
+ }
+ 
+@@ -1381,15 +1384,16 @@
+ 
+     const u32 imm32 = imm8.ZeroExtend() << 2;
+     auto address = u ? ir.GetRegister(n) : IR::U32(ir.Sub(ir.GetRegister(n), ir.Imm32(imm32)));
+-    if (w) {
+-        ir.SetRegister(n, u ? IR::U32(ir.Add(address, ir.Imm32(imm32))) : address);
+-    }
++    const auto start = address;
+     for (size_t i = 0; i < regs; i++) {
+         const auto word = ir.GetExtendedRegister(d + i);
+         ir.WriteMemory32(address, word, IR::AccType::ATOMIC);
+         address = ir.Add(address, ir.Imm32(4));
+     }
+ 
++    if (w) {
++        ir.SetRegister(n, u ? IR::U32(ir.Add(start, ir.Imm32(imm32))) : start);
++    }
+     return true;
+ }
+ 
+@@ -1424,9 +1428,7 @@
+ 
+     const u32 imm32 = imm8.ZeroExtend() << 2;
+     auto address = u ? ir.GetRegister(n) : IR::U32(ir.Sub(ir.GetRegister(n), ir.Imm32(imm32)));
+-    if (w) {
+-        ir.SetRegister(n, u ? IR::U32(ir.Add(address, ir.Imm32(imm32))) : address);
+-    }
++    const auto start = address;
+     for (size_t i = 0; i < regs; i++) {
+         auto word1 = ir.ReadMemory32(address, IR::AccType::ATOMIC);
+         address = ir.Add(address, ir.Imm32(4));
+@@ -1440,6 +1442,9 @@
+         ir.SetExtendedRegister(d + i, ir.Pack2x32To1x64(word1, word2));
+     }
+ 
++    if (w) {
++        ir.SetRegister(n, u ? IR::U32(ir.Add(start, ir.Imm32(imm32))) : start);
++    }
+     return true;
+ }
+ 
+@@ -1474,15 +1479,16 @@
+ 
+     const u32 imm32 = imm8.ZeroExtend() << 2;
+     auto address = u ? ir.GetRegister(n) : IR::U32(ir.Sub(ir.GetRegister(n), ir.Imm32(imm32)));
+-    if (w) {
+-        ir.SetRegister(n, u ? IR::U32(ir.Add(address, ir.Imm32(imm32))) : address);
+-    }
++    const auto start = address;
+     for (size_t i = 0; i < regs; i++) {
+         const auto word = ir.ReadMemory32(address, IR::AccType::ATOMIC);
+         address = ir.Add(address, ir.Imm32(4));
+         ir.SetExtendedRegister(d + i, word);
+     }
+ 
++    if (w) {
++        ir.SetRegister(n, u ? IR::U32(ir.Add(start, ir.Imm32(imm32))) : start);
++    }
+     return true;
+ }
+ 
+--- a/src/dynarmic/interface/A32/config.h
++++ b/src/dynarmic/interface/A32/config.h
+@@ -168,6 +168,10 @@
+     ///       So there might be wrongly faulted pages which maps to nullptr.
+     ///       This can be avoided by carefully allocating the memory region.
+     bool absolute_offset_page_table = false;
++    /// When enabled, a second table with NUM_PAGE_TABLE_ENTRIES pointers
++    /// immediately follows the load table. Stores consult only this second
++    /// table. A null entry in either table still invokes the usual callback.
++    bool split_page_table = false;
+     /// Masks out the first N bits in host pointers from the page table.
+     /// The intention behind this is to allow users of Dynarmic to pack attributes in the
+     /// same integer and update the pointer attribute pair atomically.
+--- a/src/dynarmic/backend/arm64/emit_arm64.h
++++ b/src/dynarmic/backend/arm64/emit_arm64.h
+@@ -124,6 +124,7 @@
+ 
+     // Page table
+     u64 page_table_pointer;
++    bool split_page_table = false;
+     size_t page_table_address_space_bits;
+     int page_table_pointer_mask_bits;
+     bool silently_mirror_page_table;
+--- a/src/dynarmic/backend/arm64/a32_address_space.cpp
++++ b/src/dynarmic/backend/arm64/a32_address_space.cpp
+@@ -443,6 +443,7 @@
+         .check_halt_on_memory_access = conf.check_halt_on_memory_access,
+ 
+         .page_table_pointer = mcl::bit_cast<u64>(conf.page_table),
++        .split_page_table = conf.split_page_table,
+         .page_table_address_space_bits = 32,
+         .page_table_pointer_mask_bits = conf.page_table_pointer_mask_bits,
+         .silently_mirror_page_table = true,
+--- a/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
++++ b/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
+@@ -262,7 +262,7 @@
+ // Address to read/write = [ret0 + ret1], ret0 is always Xscratch0 and ret1 is either Xaddr or Xscratch1
+ // Trashes NZCV
+ template<size_t bitsize>
+-std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xaddr, const SharedLabel& fallback, bool ordered) {
++std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xaddr, const SharedLabel& fallback, bool ordered, bool store) {
+     const size_t valid_page_index_bits = ctx.conf.page_table_address_space_bits - page_bits;
+     const size_t unused_top_bits = 64 - ctx.conf.page_table_address_space_bits;
+ 
+@@ -276,6 +276,9 @@
+         code.B(NE, *fallback);
+     }
+ 
++    if (store && ctx.conf.split_page_table) {
++        code.ORR(Xscratch0, Xscratch0, u64{1} << valid_page_index_bits);
++    }
+     code.LDR(Xscratch0, Xpagetable, Xscratch0, LSL, 3);
+ 
+     if (ctx.conf.page_table_pointer_mask_bits != 0) {
+@@ -431,7 +434,7 @@
+ 
+     SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
+ 
+-    const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback, ordered);
++    const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback, ordered, false);
+     EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
+ 
+     ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end] {
+@@ -471,7 +474,7 @@
+ 
+     SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
+ 
+-    const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback, ordered);
++    const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback, ordered, true);
+     EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
+ 
+     ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end] {
+--- a/src/dynarmic/backend/x64/emit_x64_memory.h
++++ b/src/dynarmic/backend/x64/emit_x64_memory.h
+@@ -69,10 +69,10 @@
+ }
+ 
+ template<typename EmitContext>
+-Xbyak::RegExp EmitVAddrLookup(BlockOfCode& code, EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr);
++Xbyak::RegExp EmitVAddrLookup(BlockOfCode& code, EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr, bool store);
+ 
+ template<>
+-[[maybe_unused]] Xbyak::RegExp EmitVAddrLookup<A32EmitContext>(BlockOfCode& code, A32EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr) {
++[[maybe_unused]] Xbyak::RegExp EmitVAddrLookup<A32EmitContext>(BlockOfCode& code, A32EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr, bool store) {
+     const Xbyak::Reg64 page = ctx.reg_alloc.ScratchGpr();
+     const Xbyak::Reg32 tmp = ctx.conf.absolute_offset_page_table ? page.cvt32() : ctx.reg_alloc.ScratchGpr().cvt32();
+ 
+@@ -83,7 +83,8 @@
+     code.mov(tmp, vaddr.cvt32());
+     code.shr(tmp, static_cast<int>(page_bits));
+ 
+-    code.mov(page, qword[r14 + tmp.cvt64() * sizeof(void*)]);
++    const size_t displacement = store && ctx.conf.split_page_table ? ctx.conf.NUM_PAGE_TABLE_ENTRIES * sizeof(void*) : 0;
++    code.mov(page, qword[r14 + tmp.cvt64() * sizeof(void*) + displacement]);
+     if (ctx.conf.page_table_pointer_mask_bits == 0) {
+         code.test(page, page);
+     } else {
+@@ -99,7 +100,7 @@
+ }
+ 
+ template<>
+-[[maybe_unused]] Xbyak::RegExp EmitVAddrLookup<A64EmitContext>(BlockOfCode& code, A64EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr) {
++[[maybe_unused]] Xbyak::RegExp EmitVAddrLookup<A64EmitContext>(BlockOfCode& code, A64EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr, bool) {
+     const size_t valid_page_index_bits = ctx.conf.page_table_address_space_bits - page_bits;
+     const size_t unused_top_bits = 64 - ctx.conf.page_table_address_space_bits;
+ 
+--- a/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc
++++ b/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc
+@@ -119,7 +119,7 @@
+     } else {
+         // Use page table
+         ASSERT(conf.page_table);
+-        const auto src_ptr = EmitVAddrLookup(code, ctx, bitsize, *abort, vaddr);
++        const auto src_ptr = EmitVAddrLookup(code, ctx, bitsize, *abort, vaddr, false);
+         EmitReadMemoryMov<bitsize>(code, value_idx, src_ptr, ordered);
+ 
+         ctx.deferred_emits.emplace_back([=, this, &ctx] {
+@@ -206,7 +206,7 @@
+     } else {
+         // Use page table
+         ASSERT(conf.page_table);
+-        const auto dest_ptr = EmitVAddrLookup(code, ctx, bitsize, *abort, vaddr);
++        const auto dest_ptr = EmitVAddrLookup(code, ctx, bitsize, *abort, vaddr, true);
+         EmitWriteMemoryMov<bitsize>(code, dest_ptr, value_idx, ordered);
+ 
+         ctx.deferred_emits.emplace_back([=, this, &ctx] {
+--- a/src/dynarmic/backend/arm64/reg_alloc.cpp
++++ b/src/dynarmic/backend/arm64/reg_alloc.cpp
+@@ -170,7 +170,9 @@
+     int nsrn = 0;
+ 
+     for (int i = 0; i < 4; i++) {
+-        if (args[i]) {
++        // CallHostFunction fills unused trailing argument slots with
++        // IR::Value{}. They have no integer or vector representation.
++        if (args[i] && !args[i]->get().IsVoid()) {
+             if (args[i]->get().GetType() == IR::Type::U128) {
+                 ASSERT(fprs[nsrn].IsCompletelyEmpty());
+                 LoadCopyInto(args[i]->get().value, oaknut::QReg{nsrn});
+--- a/src/dynarmic/interface/A32/config.h
++++ b/src/dynarmic/interface/A32/config.h
+@@ -69,6 +69,11 @@
+     // Return nullptr to opt out of page restoration. Only valid for a single
+     // executor with explicit invalidation and no folded guest data loads.
+     virtual const std::uint8_t* ReadRestorableCodePage(VAddr) const { return nullptr; }
++
++    // Optional A64 code generation counters. No callbacks in emitted code.
++    virtual void A32TranslationBegin() noexcept {}
++    virtual void A32TranslationEnd(std::size_t) noexcept {}
++    virtual void A32CacheCleared() noexcept {}
+ 
+     // This function is called before the instruction at pc is read.
+     // IR code can be emitted by the callee prior to instruction handling.
+--- a/src/dynarmic/backend/arm64/a32_address_space.cpp
++++ b/src/dynarmic/backend/arm64/a32_address_space.cpp
+@@ -162,6 +162,7 @@
+ }
+ 
+ IR::Block A32AddressSpace::GenerateIR(IR::LocationDescriptor descriptor) const {
++    conf.callbacks->A32TranslationBegin();
+     IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, conf.callbacks, {conf.arch_version, conf.define_unpredictable_behaviour, conf.hook_hint_instructions});
+ 
+     Optimization::PolyfillPass(ir_block, {});
+@@ -184,6 +185,7 @@
+ void A32AddressSpace::ClearCache() {
+     AddressSpace::ClearCache();
+     block_ranges.clear();
++    conf.callbacks->A32CacheCleared();
+ }
+ 
+ void A32AddressSpace::InvalidateCacheRanges(const boost::icl::interval_set<u32>& ranges) {
+@@ -480,6 +482,7 @@
+ void A32AddressSpace::RegisterNewBasicBlock(const IR::Block& block, const EmittedBlockInfo& info) {
+     const A32::LocationDescriptor descriptor{block.Location()};
+     const A32::LocationDescriptor end_location{block.EndLocation()};
++    conf.callbacks->A32TranslationEnd(info.size);
+     block_ranges.add(descriptor.PC(), end_location.PC() - 1, descriptor, info.entry_point,
+                      [this](u32 base) { return conf.callbacks->ReadRestorableCodePage(base); });
+ }
+--- a/src/dynarmic/backend/arm64/a32_address_space.h
++++ b/src/dynarmic/backend/arm64/a32_address_space.h
+@@ -5,7 +5,9 @@
+ 
+ #pragma once
+ 
++#include <algorithm>
+ #include <exception>
++#include <memory>
+ #include <utility>
+ 
+ #include "dynarmic/backend/arm64/address_space.h"
+@@ -38,6 +40,20 @@
+     EmitConfig GetEmitConfig() override;
+     void RegisterNewBasicBlock(const IR::Block& block, const EmittedBlockInfo& block_info) override;
+ 
++    // Direct-mapped front end for dynamic branches. The owning JIT serializes
++    // dispatch and invalidation. The key includes Thumb, IT state and FPCR.
++    static constexpr unsigned dispatch_bits = 14;
++    static constexpr size_t dispatch_count = 1u << dispatch_bits;
++    struct alignas(16) DispatchEntry {
++        u64 key;
++        CodePtr target;
++    };
++    static_assert(sizeof(DispatchEntry) == 16 && offsetof(DispatchEntry, target) == 8);
++    std::unique_ptr<DispatchEntry[]> dispatch;
++    void ClearDispatch() {
++        if (dispatch)
++            std::fill_n(dispatch.get(), dispatch_count, DispatchEntry{});
++    }
+     const A32::UserConfig conf;
+     a32bridge::TranslatedPages<IR::LocationDescriptor, CodePtr> block_ranges;
+ };
+--- a/src/dynarmic/backend/arm64/a32_address_space.cpp
++++ b/src/dynarmic/backend/arm64/a32_address_space.cpp
+@@ -158,6 +158,9 @@
+ A32AddressSpace::A32AddressSpace(const A32::UserConfig& conf)
+         : AddressSpace(conf.code_cache_size)
+         , conf(conf) {
++    // Fastmem has an additional invalidation path for individual blocks.
++    if (conf.HasOptimization(OptimizationFlag::FastDispatch) && !conf.fastmem_pointer)
++        dispatch = std::make_unique<DispatchEntry[]>(dispatch_count);
+     EmitPrelude();
+ }
+ 
+@@ -183,6 +186,7 @@
+ }
+ 
+ void A32AddressSpace::ClearCache() {
++    ClearDispatch();
+     AddressSpace::ClearCache();
+     block_ranges.clear();
+     conf.callbacks->A32CacheCleared();
+@@ -196,6 +200,8 @@
+     if (changes.disconnect.empty() && changes.restore.empty() && changes.retire.empty())
+         return;
+ 
++    // Revoke cached destinations before unlinking or recycling any slot.
++    ClearDispatch();
+     // Retained blocks stay in the relocation index. Even while unreachable,
+     // their outgoing branches must follow changes to any of their targets.
+ #if defined(__linux__) && defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
+@@ -361,7 +367,7 @@
+ 
+     prelude_info.return_to_dispatcher = code.xptr<void*>();
+     {
+-        oaknut::Label l_this, l_addr;
++        oaknut::Label l_this, l_addr, l_dispatch;
+ 
+         code.LDAR(Wscratch0, Xhalt);
+         code.CBNZ(Wscratch0, return_from_run_code);
+@@ -371,6 +377,22 @@
+             code.B(LE, return_from_run_code);
+         }
+ 
++        // Halt flags and the cycle budget are checked even on a hit.
++        if (dispatch) {
++            oaknut::Label miss;
++            static_assert(offsetof(A32JitState, regs) + 16 * sizeof(u32) == offsetof(A32JitState, upper_location_descriptor));
++            code.LDUR(X0, Xstate, offsetof(A32JitState, regs) + 15 * sizeof(u32));
++            code.LDR(X2, l_dispatch);
++            code.EOR(W1, W0, W0, LSR, dispatch_bits);
++            code.UBFX(X1, X1, 1, dispatch_bits);
++            code.ADD(X2, X2, X1, LSL, 4);
++            code.LDP(X1, X3, X2);
++            code.CMP(X1, X0);
++            code.B(NE, miss);
++            code.CBZ(X3, miss);  // An empty entry must also miss for PC zero.
++            code.BR(X3);
++            code.l(miss);
++        }
+         code.LDR(X0, l_this);
+         code.MOV(X1, Xstate);
+         code.LDR(Xscratch0, l_addr);
+@@ -380,7 +402,14 @@
+         const auto fn = [](A32AddressSpace& self, A32JitState& context) -> CodePtr {
+             // Keep C++ exceptions on the C++ side of the generated dispatcher.
+             try {
+-                return self.GetOrEmit(context.GetLocationDescriptor());
++                const auto descriptor = context.GetLocationDescriptor();
++                const auto ptr = self.GetOrEmit(descriptor);
++                if (self.dispatch) {
++                    const auto pc = static_cast<u32>(descriptor.Value());
++                    const auto index = ((pc ^ (pc >> dispatch_bits)) >> 1) & (dispatch_count - 1);
++                    self.dispatch[index] = {descriptor.Value(), ptr};
++                }
++                return ptr;
+             } catch (...) {
+                 self.dispatch_failure = std::current_exception();
+                 return static_cast<CodePtr>(self.prelude_info.return_from_run_code);
+@@ -392,6 +421,10 @@
+         code.dx(mcl::bit_cast<u64>(this));
+         code.l(l_addr);
+         code.dx(mcl::bit_cast<u64>(Common::FptrCast(fn)));
++        if (dispatch) {
++            code.l(l_dispatch);
++            code.dx(mcl::bit_cast<u64>(dispatch.get()));
++        }
+     }
+ 
+     prelude_info.return_from_run_code = code.xptr<void*>();
+--- a/src/dynarmic/ir/opt/a32_get_set_elimination_pass.cpp
++++ b/src/dynarmic/ir/opt/a32_get_set_elimination_pass.cpp
+@@ -20,6 +20,15 @@
+ namespace Dynarmic::Optimization {
+ 
+ namespace {
++
++// A32Bridge observes complete architectural state on a guest abort or
++// callback. A later write must not kill a register or flag update that
++// precedes such an exit. Apply the same boundary in both walk directions.
++bool ObservesState(const IR::Inst& inst) {
++    return inst.IsMemoryReadOrWrite() || inst.CausesCPUException()
++        || inst.IsCoprocessorInstruction() || inst.IsBarrier()
++        || inst.GetOpcode() == IR::Opcode::CallHostFunction;
++}
+ 
+ void FlagsPass(IR::Block& block) {
+     using Iterator = std::reverse_iterator<IR::Block::iterator>;
+@@ -167,7 +176,7 @@
+             break;
+         }
+         default: {
+-            if (inst->ReadsFromCPSR() || inst->WritesToCPSR()) {
++            if (inst->ReadsFromCPSR() || inst->WritesToCPSR() || ObservesState(*inst)) {
+                 nzcvq = {};
+                 nzcv = {};
+                 nz = {};
+@@ -357,7 +366,7 @@
+             break;
+         }
+         default: {
+-            if (inst->ReadsFromCoreRegister() || inst->WritesToCoreRegister()) {
++            if (inst->ReadsFromCoreRegister() || inst->WritesToCoreRegister() || ObservesState(*inst)) {
+                 reg_info = {};
+                 ext_reg_info = {};
+             }
+--- a/src/dynarmic/ir/opt/dead_code_elimination_pass.cpp
++++ b/src/dynarmic/ir/opt/dead_code_elimination_pass.cpp
+@@ -14,7 +14,8 @@
+     // We iterate over the instructions in reverse order.
+     // This is because removing an instruction reduces the number of uses for earlier instructions.
+     for (auto& inst : mcl::iterator::reverse(block)) {
+-        if (!inst.HasUses() && !inst.MayHaveSideEffects()) {
++        // A discarded guest load can still trigger a precise memory abort.
++        if (!inst.HasUses() && !inst.MayHaveSideEffects() && !inst.IsMemoryRead()) {
+             inst.Invalidate();
+         }
+     }
+--- a/src/dynarmic/backend/x64/a32_interface.cpp
++++ b/src/dynarmic/backend/x64/a32_interface.cpp
+@@ -216,7 +216,9 @@
+         IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, conf.callbacks, {conf.arch_version, conf.define_unpredictable_behaviour, conf.hook_hint_instructions});
+         Optimization::PolyfillPass(ir_block, polyfill_options);
+         Optimization::NamingPass(ir_block);
+-        if (conf.HasOptimization(OptimizationFlag::GetSetElimination) && !conf.check_halt_on_memory_access) {
++        // The A32 pass now preserves register writes across faulting
++        // accesses, just as in the ARM64 backend.
++        if (conf.HasOptimization(OptimizationFlag::GetSetElimination)) {
+             Optimization::A32GetSetElimination(ir_block, {.convert_nz_to_nzc = true});
+             Optimization::DeadCodeElimination(ir_block);
+         }
+--- a/src/dynarmic/backend/arm64/fpsr_manager.h
++++ b/src/dynarmic/backend/arm64/fpsr_manager.h
+@@ -18,6 +18,10 @@
+ public:
+     explicit FpsrManager(oaknut::CodeGenerator& code, size_t state_fpsr_offset);
+ 
++    bool Loaded() const { return fpsr_loaded; }
++    // Emit a merge in a deferred slow path, without mutating the compiler's
++    // state for the main path. The caller resets FPSR before rejoining it.
++    void EmitMerge() const;
+     void Spill();
+     void Load();
+     void Overwrite() { fpsr_loaded = false; }
+--- a/src/dynarmic/backend/arm64/fpsr_manager.cpp
++++ b/src/dynarmic/backend/arm64/fpsr_manager.cpp
+@@ -20,12 +20,15 @@
+     if (!fpsr_loaded)
+         return;
+ 
++    EmitMerge();
++    fpsr_loaded = false;
++}
++
++void FpsrManager::EmitMerge() const {
+     code.LDR(Wscratch0, Xstate, state_fpsr_offset);
+     code.MRS(Xscratch1, oaknut::SystemReg::FPSR);
+     code.ORR(Wscratch0, Wscratch0, Wscratch1);
+     code.STR(Wscratch0, Xstate, state_fpsr_offset);
+-
+-    fpsr_loaded = false;
+ }
+ 
+ void FpsrManager::Load() {
+--- a/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
++++ b/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
+@@ -220,14 +220,14 @@
+ constexpr size_t page_size = 1 << page_bits;
+ constexpr size_t page_mask = (1 << page_bits) - 1;
+ 
+-// This function may use Xscratch0 as a scratch register
++// Return true if the page offset is already available in Xscratch1.
+ // Trashes NZCV
+ template<size_t bitsize>
+-void EmitDetectMisalignedVAddr(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xaddr, const SharedLabel& fallback, bool ordered) {
++bool EmitDetectMisalignedVAddr(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xaddr, const SharedLabel& fallback, bool ordered) {
+     static_assert(bitsize == 8 || bitsize == 16 || bitsize == 32 || bitsize == 64 || bitsize == 128);
+ 
+     if (bitsize == 8 || (ctx.conf.detect_misaligned_access_via_page_table & bitsize) == 0) {
+-        return;
++        return false;
+     }
+ 
+     // Ordered accesses use LDAR/STLR, which require natural alignment.
+@@ -249,11 +249,13 @@
+ 
+         code.TST(Xaddr, align_mask);
+         code.B(NE, *fallback);
++        return false;
+     } else {
+         // If (addr & page_mask) > page_size - byte_size, use fallback.
+-        code.AND(Xscratch0, Xaddr, page_mask);
+-        code.CMP(Xscratch0, page_size - bitsize / 8);
++        code.AND(Xscratch1, Xaddr, page_mask);
++        code.CMP(Xscratch1, page_size - bitsize / 8);
+         code.B(HI, *fallback);
++        return true;
+     }
+ }
+ 
+@@ -266,7 +268,7 @@
+     const size_t valid_page_index_bits = ctx.conf.page_table_address_space_bits - page_bits;
+     const size_t unused_top_bits = 64 - ctx.conf.page_table_address_space_bits;
+ 
+-    EmitDetectMisalignedVAddr<bitsize>(code, ctx, Xaddr, fallback, ordered);
++    const bool has_offset = EmitDetectMisalignedVAddr<bitsize>(code, ctx, Xaddr, fallback, ordered);
+ 
+     if (ctx.conf.silently_mirror_page_table || unused_top_bits == 0) {
+         code.UBFX(Xscratch0, Xaddr, page_bits, valid_page_index_bits);
+@@ -291,7 +293,8 @@
+     if (ctx.conf.absolute_offset_page_table) {
+         return std::make_pair(Xscratch0, Xaddr);
+     }
+-    code.AND(Xscratch1, Xaddr, page_mask);
++    if (!has_offset)
++        code.AND(Xscratch1, Xaddr, page_mask);
+     return std::make_pair(Xscratch0, Xscratch1);
+ }
+ 
+@@ -428,7 +431,11 @@
+         }
+     }();
+     const bool ordered = IsOrdered(args[2].GetImmediateAccType());
+-    ctx.fpsr.Spill();
++    // A split-table hit is just a load/store. Keep cumulative FP status
++    // live. A callback must first commit it, even if it aborts the block.
++    const bool live_fpsr = ctx.conf.split_page_table && ctx.fpsr.Loaded();
++    if (!live_fpsr)
++        ctx.fpsr.Spill();
+     ctx.reg_alloc.SpillFlags();
+     RegAlloc::Realize(Xaddr, Rvalue);
+ 
+@@ -437,8 +444,10 @@
+     const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback, ordered, false);
+     EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
+ 
+-    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end] {
++    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, live_fpsr, fallback, end] {
+         code.l(*fallback);
++        if (live_fpsr)
++            ctx.fpsr.EmitMerge();
+         code.MOV(Xscratch0, Xaddr);
+         EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(bitsize));
+         if (ordered) {
+@@ -449,6 +458,8 @@
+         } else {
+             code.MOV(Rvalue.toX(), Xscratch0);
+         }
++        if (live_fpsr)
++            code.MSR(oaknut::SystemReg::FPSR, XZR);
+         ctx.conf.emit_check_memory_abort(code, ctx, inst, *end);
+         code.B(*end);
+     });
+@@ -468,7 +479,11 @@
+         }
+     }();
+     const bool ordered = IsOrdered(args[3].GetImmediateAccType());
+-    ctx.fpsr.Spill();
++    // A split-table hit is just a load/store. Keep cumulative FP status
++    // live. A callback must first commit it, even if it aborts the block.
++    const bool live_fpsr = ctx.conf.split_page_table && ctx.fpsr.Loaded();
++    if (!live_fpsr)
++        ctx.fpsr.Spill();
+     ctx.reg_alloc.SpillFlags();
+     RegAlloc::Realize(Xaddr, Rvalue);
+ 
+@@ -477,8 +492,10 @@
+     const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback, ordered, true);
+     EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
+ 
+-    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end] {
++    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, live_fpsr, fallback, end] {
+         code.l(*fallback);
++        if (live_fpsr)
++            ctx.fpsr.EmitMerge();
+         if constexpr (bitsize == 128) {
+             code.MOV(Xscratch0, Xaddr);
+             code.MOV(Q0.B16(), Rvalue.B16());
+@@ -493,6 +510,8 @@
+         if (ordered) {
+             code.DMB(oaknut::BarrierOp::ISH);
+         }
++        if (live_fpsr)
++            code.MSR(oaknut::SystemReg::FPSR, XZR);
+         ctx.conf.emit_check_memory_abort(code, ctx, inst, *end);
+         code.B(*end);
+     });
+--- a/src/dynarmic/ir/opt/a32_get_set_elimination_pass.cpp
++++ b/src/dynarmic/ir/opt/a32_get_set_elimination_pass.cpp
+@@ -192,9 +192,14 @@
+ void RegisterPass(IR::Block& block) {
+     using Iterator = IR::Block::iterator;
+ 
++    // Memory callbacks in A32Bridge either leave architectural registers
++    // untouched or abort the block. A later read can reuse an SSA value,
++    // but each write visible at a possible abort must be kept.
++    unsigned memory_epoch = 0;
+     struct RegInfo {
+         IR::Value register_value;
+         std::optional<Iterator> last_set_instruction;
++        unsigned epoch = 0;
+     };
+     std::array<RegInfo, 15> reg_info;
+ 
+@@ -206,13 +211,14 @@
+         get_inst->ReplaceUsesWith(info.register_value);
+     };
+ 
+-    const auto do_set = [](RegInfo& info, IR::Value value, Iterator set_inst) {
+-        if (info.last_set_instruction) {
++    const auto do_set = [&memory_epoch](RegInfo& info, IR::Value value, Iterator set_inst) {
++        if (info.last_set_instruction && info.epoch == memory_epoch) {
+             (*info.last_set_instruction)->Invalidate();
+         }
+         info = {
+             .register_value = value,
+             .last_set_instruction = set_inst,
++            .epoch = memory_epoch,
+         };
+     };
+ 
+@@ -227,6 +233,7 @@
+         ExtValueType value_type = {};
+         IR::Value register_value;
+         std::optional<Iterator> last_set_instruction;
++        unsigned epoch = 0;
+     };
+     std::array<ExtRegInfo, 64> ext_reg_info;
+ 
+@@ -244,10 +251,11 @@
+         get_inst->ReplaceUsesWith(std::data(infos)[0].get().register_value);
+     };
+ 
+-    const auto do_ext_set = [](ExtValueType type, std::initializer_list<std::reference_wrapper<ExtRegInfo>> infos, IR::Value value, Iterator set_inst) {
++    const auto do_ext_set = [&memory_epoch](ExtValueType type, std::initializer_list<std::reference_wrapper<ExtRegInfo>> infos, IR::Value value, Iterator set_inst) {
+         if (std::all_of(infos.begin(), infos.end(), [type](const auto& info) { return info.get().value_type == type; })) {
+-            if (std::data(infos)[0].get().last_set_instruction) {
+-                (*std::data(infos)[0].get().last_set_instruction)->Invalidate();
++            const auto& first = std::data(infos)[0].get();
++            if (first.last_set_instruction && first.epoch == memory_epoch) {
++                (*first.last_set_instruction)->Invalidate();
+             }
+         }
+         for (auto& info : infos) {
+@@ -255,6 +263,7 @@
+                 .value_type = type,
+                 .register_value = value,
+                 .last_set_instruction = set_inst,
++                .epoch = memory_epoch,
+             };
+         }
+     };
+@@ -366,7 +375,9 @@
+             break;
+         }
+         default: {
+-            if (inst->ReadsFromCoreRegister() || inst->WritesToCoreRegister() || ObservesState(*inst)) {
++            if (inst->IsMemoryReadOrWrite()) {
++                ++memory_epoch;
++            } else if (inst->ReadsFromCoreRegister() || inst->WritesToCoreRegister() || ObservesState(*inst)) {
+                 reg_info = {};
+                 ext_reg_info = {};
+             }

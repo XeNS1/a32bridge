@@ -1,0 +1,4 @@
+{
+    global: A32BridgeRuntimeV8;
+    local: *;
+};
