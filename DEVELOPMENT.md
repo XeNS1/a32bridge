@@ -1,84 +1,86 @@
-# Разработка a32bridge
+[<kbd>Русский</kbd>](DEVELOPMENT.ru.md)
 
-a32bridge выполняет нативный ARM32-код внутри процесса Android. Java и Kotlin продолжают работать в ART. Эта публикация содержит ядро транслятора и исходники Native Bridge. Для запуска приложения нужна полная рабочая копия со сборкой и внешними компонентами.
+# Developing a32bridge
+
+a32bridge runs native ARM32 code inside an Android app process. ART continues to run the app's Java and Kotlin code. This repository contains the translation core and Native Bridge sources. Running an app requires the full workspace with its build system and external components.
 
 ---
 
-### Структура кода
+### Source layout
 
-| Каталог | За что отвечает |
+| Directory | Responsibility |
 | --- | --- |
-| [memory](memory) | Гостевое адресное пространство, права страниц, файловые отображения |
-| [loader](loader) | Загрузка ELF32 и интерпретатора, начальный стек, проверка и применение релокаций в отдельном загрузчике |
-| [cpu32](cpu32) | JIT на Dynarmic, исполнение ARM и Thumb, кэш блоков и таблица гостевых страниц |
-| [linux_abi](linux_abi) | Системные вызовы ARM EABI, виртуальные файлы и дескрипторы, потоки, сигналы и таймеры |
-| [jni](jni) | Таблицы гостевого JNI, передача аргументов AAPCS32 и управление ссылками |
-| [graphics](graphics) | Адаптеры EGL и OpenGL ES, данные вершин, буферы и шейдеры |
-| [audio](audio) | Гостевые интерфейсы OpenSL ES и очередь PCM |
-| [nativebridge](nativebridge) | Входы Android Native Bridge, запуск гостевого процесса, вызовы JNI и события NativeActivity |
-| [diagnostic](diagnostic) | Чтение заголовков ELF и самостоятельная проверка хоста |
+| [memory](memory) | Guest address space, page permissions, and file mappings |
+| [loader](loader) | ELF32 and interpreter loading, initial stack setup, and relocation handling in the separate shared-object loader |
+| [cpu32](cpu32) | Dynarmic JIT, ARM and Thumb execution, block caching, and the guest page table |
+| [linux_abi](linux_abi) | ARM EABI system calls, virtual files and descriptors, threads, signals, and timers |
+| [jni](jni) | Guest JNI tables, AAPCS32 argument handling, and reference lifetimes |
+| [graphics](graphics) | EGL and OpenGL ES adapters, vertex data, buffers, and shaders |
+| [audio](audio) | Guest OpenSL ES interfaces and PCM queues |
+| [nativebridge](nativebridge) | Android Native Bridge entry points, guest startup, JNI calls, and NativeActivity events |
+| [diagnostic](diagnostic) | ELF header inspection and a standalone host check |
 
 ---
 
-### Запуск библиотеки
+### Loading a native library
 
-ART открывает лёгкий загрузчик. После проверки профиля процесса загрузчик подключает провайдер, который создаёт экземпляр транслятора в процессе приложения. Правила выбора пакета и библиотек сосредоточены в [profile.h](nativebridge/profile.h), вход в ART находится в [loader.cpp](nativebridge/loader.cpp).
+ART opens a small loader. The loader checks the process profile, then opens the provider that creates the translation runtime in the app process. The package and library rules live in [profile.h](nativebridge/profile.h). The entry point that ART calls lives in [loader.cpp](nativebridge/loader.cpp).
 
-Провайдер загружает ARM32-агент и системный интерпретатор ELF в гостевую память. Динамическим связыванием, инициализаторами библиотек и TLS занимается 32-битный загрузчик Android. Агент получает команды открыть библиотеку или вызвать точку входа через протокол запросов и ответов. См. [runtime.cpp](nativebridge/runtime.cpp), [agent.c](nativebridge/agent.c) и [protocol.h](nativebridge/protocol.h).
+The provider loads the ARM32 agent and system ELF interpreter into guest memory. Android's 32-bit linker handles dynamic linking, library initializers, and TLS. The provider sends requests to the agent to open libraries or call entry points. See [runtime.cpp](nativebridge/runtime.cpp), [agent.c](nativebridge/agent.c), and [protocol.h](nativebridge/protocol.h).
 
 ```mermaid
 sequenceDiagram
-    accTitle: Загрузка нативной библиотеки через Native Bridge
-    accDescr: ART передаёт запрос провайдеру, агент открывает библиотеку через гостевой загрузчик и возвращает результат.
+    accTitle: Loading a native library through Native Bridge
+    accDescr: ART calls the provider. The agent opens the library through the guest linker and returns the result.
     participant ART
-    participant NB as Провайдер Native Bridge
-    participant Agent as ARM32-агент
-    participant Linker as Гостевой linker
+    participant NB as Native Bridge provider
+    participant Agent as ARM32 agent
+    participant Linker as Guest linker
     ART->>NB: loadLibrary
     NB->>Agent: NB_OPEN
     Agent->>Linker: dlopen
-    Linker-->>Agent: Гостевой дескриптор
+    Linker-->>Agent: Guest handle
     Agent-->>NB: NB_RETURN
-    NB-->>ART: Дескриптор моста
+    NB-->>ART: Bridge handle
 ```
 
-Для нативных методов провайдер проверяет символ и JNI shorty, затем возвращает подходящую ARM64-функцию входа. Она передаёт управление той же гостевой сессии. События окна, ввода и жизненного цикла NativeActivity поступают на поток, который владеет этой сессией. См. [bridge.cpp](nativebridge/bridge.cpp) и [pocket.cpp](nativebridge/pocket.cpp).
+For a native method, the provider checks the symbol and the JNI shorty, then returns a matching ARM64 entry point. That entry point calls into the same guest session. NativeActivity sends window, input, and lifecycle events to the thread that owns the session. See [bridge.cpp](nativebridge/bridge.cpp) and [pocket.cpp](nativebridge/pocket.cpp).
 
 ---
 
-### Исполнение и память
+### Execution and memory
 
-[GuestMemory](memory/guest_memory.h) хранит страницы и права гостя. Числовой адрес ARM32 служит ключом для поиска в этой памяти. У [CpuEngine](cpu32/engine.h) есть два режима. В `Checked` обращения к памяти идут через проверяющие функции. В `Optimized` движок использует таблицу указателей для доступных страниц, а остальные обращения проверяет тем же путём. При изменении прав страниц, замене отображения или изменении исполняемых байтов движок сбрасывает соответствующие записи кэша.
+[GuestMemory](memory/guest_memory.h) tracks guest pages and their permissions. The runtime looks up an ARM32 address in that address space. In `Checked` mode, [CpuEngine](cpu32/engine.h) validates each memory access through callbacks. In `Optimized` mode, the engine uses a pointer table for eligible pages and falls back to the same checks for other accesses. The engine invalidates affected cache entries when page permissions, mappings, or executable bytes change.
 
-[ElfSession](cpu32/engine.h) сохраняет состояние между запросами Android. Гостевые потоки выполняются по очереди на одном исполнителе. Если поток ждёт дескриптор, таймер или другой поток, планировщик может продолжить исполнение готовой работы. См. [threads.cpp](linux_abi/threads.cpp) и [ipc.cpp](linux_abi/ipc.cpp).
+[ElfSession](cpu32/engine.h) keeps guest state between requests from Android. Guest threads take turns on one executor. When a thread waits for a descriptor, a timer, or another thread, the scheduler can run work that is ready. See [threads.cpp](linux_abi/threads.cpp) and [ipc.cpp](linux_abi/ipc.cpp).
 
-Для обычного `SVC` диспетчер читает номер системного вызова из `r7` и распределяет вызов обработчикам ARM EABI. Ошибки возвращаются как отрицательные значения Linux errno. Для неподдержанных номеров предусмотрен `ENOSYS`. Виртуальная файловая система выдаёт гостевые дескрипторы. Гостевое время, метаданные файлов и другие структуры кодируются в формате ARM32. См. [arm_eabi.cpp](linux_abi/arm_eabi.cpp), [arm_wire.h](linux_abi/arm_wire.h) и [file_descriptors.cpp](linux_abi/file_descriptors.cpp).
-
----
-
-### Вызовы Android
-
-Служебные вызовы гостя идут через отдельные номера `SVC`. У каждого адаптера свой набор операций. Перед передачей в хост адаптер читает аргументы через интерфейс гостевой памяти и проверяет размеры буферов. JNI использует числовые ссылки на объекты, а обращения к ART проходят через JavaVM текущего процесса. Сохраняйте правила локальных и глобальных ссылок при добавлении нового вызова. См. [aapcs32.cpp](jni/aapcs32.cpp) и [reference_ledger.cpp](jni/reference_ledger.cpp).
-
-Графика сохраняет состояние EGL и преобразует формат указателей, массивов, числовых аргументов и непрозрачных объектов GLES. Если указатель обозначает смещение в GPU-буфере, его смысл зависит от текущего привязанного буфера. При работе с гостевыми массивами проверяйте диапазон, требуемый конкретным вызовом отрисовки. Точки входа перечислены в [entries.inc](graphics/entries.inc).
-
-Для OpenSL ES гостевые объекты передаются как идентификаторы. Аудиоадаптер следит за очередью PCM и возвращает уведомления гостю. См. [open_sl.cpp](audio/open_sl.cpp) и [open_sl_guest.cpp](audio/open_sl_guest.cpp).
+For a regular `SVC`, the dispatcher reads the system call number from `r7` and invokes the ARM EABI handler. Calls return negative Linux errno values on failure and `ENOSYS` for unimplemented numbers. The virtual filesystem owns guest descriptors. Time values, file metadata, and other structures use the ARM32 layout. See [arm_eabi.cpp](linux_abi/arm_eabi.cpp), [arm_wire.h](linux_abi/arm_wire.h), and [file_descriptors.cpp](linux_abi/file_descriptors.cpp).
 
 ---
 
-### Сборка
+### Android calls
 
-В этом репозитории верхний уровень соответствует каталогу исходников полной рабочей копии. Сборочная конфигурация Native Bridge сохранена в [CMakeLists.txt](nativebridge/CMakeLists.txt). Она вызывается из родительского проекта, который определяет цели `a32_graphics` и `a32_guest_jni`. Там же находятся обработчики Java и SDL, гостевые библиотеки-прослойки и скрипт сборки ARM32-агента. CMake собирает агент и генерирует из него заголовок `nb_payload.h`.
+Guest calls into the adapters use separate `SVC` numbers. Each adapter handles its own set of operations, reads arguments through the guest memory interface, and checks buffer lengths before calling the host. JNI uses numeric object references and calls ART through the JavaVM in the current process. Preserve local and global reference lifetimes when adding a call. See [aapcs32.cpp](jni/aapcs32.cpp) and [reference_ledger.cpp](jni/reference_ledger.h).
 
-| Компонент | Что использует полная сборка |
+The graphics adapter keeps EGL state and converts pointers, arrays, numeric arguments, and opaque GLES objects. A pointer used as a GPU buffer offset refers to the buffer currently bound for that operation. For guest arrays, validate the range that the draw call actually needs. The entry points are listed in [entries.inc](graphics/entries.inc).
+
+OpenSL ES objects travel as identifiers. The audio adapter manages the PCM queue and delivers notifications to the guest. See [open_sl.cpp](audio/open_sl.cpp) and [open_sl_guest.cpp](audio/open_sl_guest.cpp).
+
+---
+
+### Building
+
+The repository root corresponds to the source directory in the full workspace. The Native Bridge build file is kept in [nativebridge/CMakeLists.txt](nativebridge/CMakeLists.txt). The parent build defines the `a32_graphics` and `a32_guest_jni` targets and provides the Java and SDL adapters, guest shim libraries, and the agent build script. CMake builds the ARM32 agent and embeds it in the generated `nb_payload.h` header.
+
+| Component | Full build requirements |
 | --- | --- |
-| Ядро | Компилятор с C++20, CMake от 3.22 и Ninja |
-| JIT | Dynarmic 6.7.0, коммит [a41c380](https://github.com/lioncash/dynarmic/commit/a41c380246d3d9f9874f0f792d234dc0cc17c180), с изменениями из [dynarmic.patch](cpu32/dynarmic.patch), и заголовки Boost 1.83.0 |
-| Android | NDK r26b (26.1.10909125), цель `arm64-v8a` с API 34 для провайдера и `armeabi-v7a` для агента |
-| Native Bridge | Заголовок Native Bridge из AOSP, Python 3 для генерации встроенного ELF32, Android EGL, GLES и OpenSL ES |
-| Тестовый APK | Android SDK Platform 36, Build Tools 36.1.0 и JDK |
+| Core | C++20 compiler, CMake 3.22 or later, and Ninja |
+| JIT | Dynarmic 6.7.0 at [a41c380](https://github.com/lioncash/dynarmic/commit/a41c380246d3d9f9874f0f792d234dc0cc17c180) with [dynarmic.patch](cpu32/dynarmic.patch) applied, plus Boost 1.83.0 headers |
+| Android | NDK r26b (26.1.10909125), with `arm64-v8a` at API 34 for the provider and `armeabi-v7a` for the agent |
+| Native Bridge | AOSP Native Bridge header, Python 3 to generate the embedded ELF32 image, and Android EGL, GLES, and OpenSL ES |
+| Test APK | Android SDK Platform 36, Build Tools 36.1.0, and a JDK |
 
-Отдельную диагностическую программу можно собрать на Linux из корня этого репозитория.
+Build the standalone diagnostic on Linux from the repository root.
 
 ```bash
 c++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror diagnostic/a32diag.cpp diagnostic/elf_header.cpp -o /tmp/a32bridge-diag
@@ -88,30 +90,30 @@ c++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror diagnostic/a32diag.cpp diagn
 /tmp/a32bridge-diag --help
 ```
 
-Диагностика читает заголовки системных ELF и проверяет переход страницы кода из RW в RX на AArch64. Полный запуск гостя проверяется тестами в отдельной рабочей копии.
+The diagnostic reads system ELF headers and checks the transition from writable to executable memory on AArch64. Run tests that execute guest code from the full workspace.
 
 ---
 
-### Как проверять изменения
+### Testing changes
 
-1. Для изменения ядра возьмите небольшую программу ARM32, вызывающую нужную инструкцию или операцию ABI. Сравните код завершения, регистры и результат работы с памятью в режимах `Checked` и `Optimized`.
-2. Для системного вызова сравните результат с нативным Linux там, где семантика совпадает. Проверяйте невалидные адреса, частичный ввод-вывод, границы структуры и поведение потока при ожидании.
-3. Для вызова JNI проверьте имя, сигнатуру, тип аргументов, принадлежность класса и время жизни ссылок. Проверьте, что исключение доходит до ожидающего Java-вызова.
-4. Для графики выполните один и тот же сценарий напрямую и через мост. Сравните пиксели и ошибки GLES. Для прогона приложения используйте видимое окно, чтобы отличить обмен буферов от правильного изображения.
-5. Для сценариев с файлами проверьте запись и загрузку после перезапуска. Для NativeActivity повторите паузу, возврат и уничтожение окна.
-
----
-
-### Как читать остановку гостя
-
-В Android журнал моста пишется под тегом `A32NativeBridge`. Отчёт содержит причину остановки, поток и позицию по кадрам, адрес инструкции и вызывающей стороны. Для отказа адаптера сначала проверьте `fn`, `method` и `why`. Если процесс завершился через обработчик сигнала, ищите `lastFault`. Он может содержать исходный адрес ошибки, даже когда `at` указывает на завершение внутри системного загрузчика. [Формирование отчёта](nativebridge/stop_report.cpp)
-
-Для символизации держите точную копию библиотеки из сбойного прогона. Адрес формата `libname.so+0xOFFSET` нужно сопоставить с диапазоном загрузки ELF перед поиском функции. При сравнении производительности сопоставляйте одну сцену, режим рендера и настройки кадров. Смотрите на время кадра вместе со счётчиками JIT, вызовов ядра и отрисовки.
+1. For a core change, use a small ARM32 program that exercises the instruction or ABI operation. Compare its exit status, registers, and memory results in `Checked` and `Optimized` modes.
+2. For a system call, compare with native Linux where the semantics match. Cover invalid addresses, partial I/O, structure boundaries, and what happens when a thread has to wait.
+3. For JNI, check the method name, signature, argument types, declaring class, and reference lifetimes. Verify that exceptions reach the waiting Java caller.
+4. For graphics, run the same case through the bridge and directly on the host. Compare pixels and GLES errors. When testing an app, use a visible window to verify what it actually draws.
+5. For storage, verify that writes survive a restart and can be read back. For NativeActivity, exercise pausing, resuming, and destroying the window.
 
 ---
 
-### Совместимость
+### Reading a guest stop report
 
-Профили Native Bridge выбирают известные точки входа и наборы библиотек. Совместимость нового приложения зависит от использованных инструкций, ABI, JNI-сигнатур и графических расширений. Поддержка отдельных операций Linux и GLES не гарантирует поддержку полного интерфейса. Для сложного сбоя полезно начинать с первого ошибочного вызова и переносить его в минимальный сценарий.
+On Android, the bridge logs under the `A32NativeBridge` tag. A stop report records the reason, thread, frame, instruction address, and caller. If an adapter rejects a call, start with `fn`, `method`, and `why`. If a signal handler exited the process, check `lastFault` for the original fault address. The `at` field may point to the exit in the system linker. [Stop report code](nativebridge/stop_report.cpp)
 
-Собственный код публикую по Apache License 2.0. Сторонние компоненты сохраняют свои лицензии. В [патче Dynarmic](cpu32/dynarmic.patch) сохранены исходные отметки авторства и лицензии. [Текст лицензии проекта](LICENSE)
+Keep the exact library from the failing run. Resolve an address such as `libname.so+0xOFFSET` against the ELF load mapping before looking up the function. For performance comparisons, use the same scene, render mode, and frame settings. Read frame times alongside the JIT, system call, and draw counters.
+
+---
+
+### Compatibility
+
+Native Bridge profiles select supported entry points and libraries. Support for a new app depends on the instructions, ABI calls, JNI signatures, and graphics extensions it uses. Individual Linux and GLES operations cover only part of those interfaces. If a complex path fails, isolate the first failing call and reproduce it in a small test.
+
+I publish the project code under Apache License 2.0. Third-party components retain their own licenses. The [Dynarmic patch](cpu32/dynarmic.patch) preserves upstream copyright and license notices. [Project license](LICENSE)

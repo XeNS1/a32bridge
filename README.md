@@ -1,32 +1,34 @@
+[<kbd>Русский</kbd>](README.ru.md)
+
 # a32bridge
 
-Динамическая трансляция ARM32 в ARM64 для Android.
+Dynamic ARM32-to-ARM64 translation for Android.
 
-[![Лицензия Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![Apache 2.0 license](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-Пишу a32bridge, чтобы запускать приложения со старыми 32-битными нативными библиотеками на 64-битном Android. Мост загружает ARM32-код в гостевую память и переводит инструкции в ARM64 по мере исполнения. Для системных вызовов он воспроизводит нужное поведение Linux, а вызовы JNI, графики и звука передаёт через адаптеры Android.
+I'm building a32bridge to run apps with older 32-bit native libraries on 64-bit Android. The bridge loads ARM32 code into guest memory and translates instructions to ARM64 as they run. It implements the Linux behavior those programs expect from system calls and routes JNI, graphics, and audio calls through Android adapters.
 
 ---
 
-### Как это работает
+### How it works
 
 ```mermaid
 graph TB
-    accTitle: Как a32bridge выполняет ARM32-код
-    accDescr: Android загружает мост. Мост запускает ELF32 через JIT и обрабатывает обращения гостя к системе.
-    ART["Приложение Android"] --> NB["Native Bridge"]
-    NB --> JIT["ELF32 и JIT"]
+    accTitle: How a32bridge runs ARM32 code
+    accDescr: Android loads the bridge. The bridge executes ELF32 code through the JIT and handles guest calls to the system.
+    ART["Android app"] --> NB["Native Bridge"]
+    NB --> JIT["ELF32 and JIT"]
     JIT --> ABI["Linux ARM EABI"]
-    JIT --> API["JNI, графика и звук Android"]
+    JIT --> API["JNI, Android graphics and audio"]
 ```
 
-Поддержка пока ограничена профилями приложений и реализованными вызовами ABI. Здесь выкладываю исходники ядра. Для полной сборки нужна отдельная рабочая копия с адаптерами, зависимостями и инструментами сборки.
+Compatibility depends on the app profiles and ABI calls implemented so far. I keep the core sources here. Building the full runtime requires a separate workspace with the adapters, dependencies, and build tools.
 
 ---
 
-### Документация
+### Documentation
 
-| Файл | Что внутри |
+| Document | What it covers |
 | --- | --- |
-| [Руководство разработчика](DEVELOPMENT.md) | Устройство ядра, интеграция с Android, сборка и диагностика |
-| [Лицензия](LICENSE) | Apache License 2.0 |
+| [Developer guide](DEVELOPMENT.md) | Runtime internals, Android integration, builds, and diagnostics |
+| [License](LICENSE) | Apache License 2.0 |
